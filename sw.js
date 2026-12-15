@@ -5,8 +5,8 @@
 // IMPORTANTE: cancella solo le PROPRIE cache (prefisso casahub-). Study Hub vive
 // sullo stesso dominio github.io e le cache sono condivise per dominio.
 const CACHE_PREFIX = 'casahub-';
-const CACHE_VERSION = CACHE_PREFIX + 'v1.6';
-const APP_SHELL = ['./', './index.html', './style.css?v=1.6', './app.js?v=1.6', './manifest.webmanifest',
+const CACHE_VERSION = CACHE_PREFIX + 'v1.7';
+const APP_SHELL = ['./', './index.html', './style.css?v=1.7', './app.js?v=1.7', './manifest.webmanifest',
                    './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

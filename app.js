@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-//  CASA HUB — app.js (v1.6)
+//  CASA HUB — app.js (v1.7)
 //  Impegni di casa (urgenza, categorie, ricorrenze, rinvii), energie con la
 //  teoria dei cucchiaini, lista della spesa (con negozi e liste da WhatsApp),
 //  stanze con icone e ispirazioni da Pinterest
@@ -9,6 +9,10 @@
 // Tutte le chiavi hanno il prefisso casahub_: su GitHub Pages Study Hub e
 // Casa Hub condividono lo stesso localStorage (stesso dominio).
 const STORAGE_KEY = 'casahub_data_v1';
+// App Android: ponte nativo (null nel browser)
+const NATIVE = (typeof window !== 'undefined' && window.CasaHubNative) ? window.CasaHubNative : null;
+const APP_KEY = 'casahub_app';
+
 const UI_KEY = 'casahub_ui';
 const THEME_KEY = 'casahub_theme';
 const SYNC_KEY = 'casahub_sync_url';
@@ -23,8 +27,12 @@ const MONTHS_IT = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Lugl
 const ISO_DOW_LABELS = { 1:'Lun', 2:'Mar', 3:'Mer', 4:'Gio', 5:'Ven', 6:'Sab', 7:'Dom' };
 const URG_LABEL = { 1:'Normale', 2:'Importante', 3:'Urgente' };
 const REC_UNITS = ['day','week','month','year'];
-const COLLS = ['tasks','taskCats','shopCats','shopItems','days','fixedCosts','settings','rooms','projects','tidy','photos','fridge','fridgeLog'];
-const SECTIONS = ['tasks','tidy','rooms','fridge','shop'];
+const COLLS = ['tasks','taskCats','shopCats','shopItems','days','fixedCosts','settings','rooms','projects','tidy','photos','fridge','fridgeLog','journal','pain','headaches','moves'];
+const SECTIONS = ['tasks','tidy','rooms','fridge','shop','diary'];
+const TAB_KEYS = ['tidy','rooms','fridge','shop','diary'];          // Impegni resta sempre attiva
+const TAB_NAMES = { tidy:'Riordino', rooms:'Stanze', fridge:'Frigo', shop:'Spesa', diary:'Diario' };
+const TAB_DESC = { tidy:'15 minuti al giorno, una stanza alla volta', rooms:'Cose da fare, foto e ispirazioni per ogni stanza',
+    fridge:'Cosa c’è in frigo e quando scade', shop:'Lista della spesa per reparti e negozi', diary:'Umore e tre cose belle, fibromialgia, cefalee' };
 const VIEWS = ['today','day','week','month','list','energy'];
 const TASK_COST_MAX = 4, OTHER_COST_MAX = 8;
 // Zone dell'inventario (usate anche in normalizeData, quindi definite qui in alto)
@@ -181,7 +189,33 @@ function roomIconSvg(key, cls){
 }
 function roomIconHtml(r, cls){ return roomIconSvg(roomIconKey(r), cls); }
 
-function emptyData(){ return { v:1, tasks:[], taskCats:[], shopCats:[], shopItems:[], days:[], fixedCosts:[], settings:[], rooms:[], projects:[], tidy:[], fridge:[], fridgeLog:[], photos:[], deleted:{}, lastModified:0 }; }
+// ── Diario: costanti (qui in alto perché servono già al caricamento dei dati) ──
+const MOODS = [
+    { v:1, e:'😞', l:'Molto giù' }, { v:2, e:'🙁', l:'Giù' }, { v:3, e:'😐', l:'Così così' },
+    { v:4, e:'🙂', l:'Bene' }, { v:5, e:'😄', l:'Molto bene' }];
+const MOOD_COLOR = { 1:'#c98299', 2:'#d9a08a', 3:'#d8c08a', 4:'#b3c98f', 5:'#8fc3a3' };
+const FEELINGS = ['Serena','Grata','Contenta','Carica','Affettuosa','Orgogliosa','Stanca','Ansiosa','Triste','Irritabile','Sopraffatta','Sola','Annoiata'];
+const GOOD_PH = ['Es. il primo caffè in silenzio', 'Es. un messaggio che mi ha fatto ridere', 'Es. sono uscita a prendere un po’ di sole'];
+const STIFF_OPTS = ['Nessuna', 'Meno di 30 min', '30–60 min', 'Più di un’ora'];
+const FOG_OPTS = ['Assente', 'Lieve', 'Moderata', 'Forte'];
+const SLEEP_OPTS = ['Ristoratore', 'Così così', 'Non ristoratore'];
+const HEAD_INT = { 1:'Lieve', 2:'Moderata', 3:'Forte' };
+const HEAD_INT_COLOR = { 1:'#d8c08a', 2:'#e3a070', 3:'#d9657f' };
+const HEAD_ACT = ['Ho fatto tutto', 'Ho dovuto rallentare', 'Ho dovuto fermarmi'];
+const DOSE_EFFECT = { ok:'Ha funzionato', part:'Un po’', no:'Niente' };
+// Voci predefinite delle liste a scelta multipla (si possono nascondere o aggiungere)
+const DIARY_LISTS = {
+    fibroAreas:   { t:'Fibro: dove fa male', items:['Collo','Spalle','Schiena alta','Zona lombare','Braccia','Mani e polsi','Petto','Anche','Glutei','Gambe','Ginocchia','Piedi','Mascella','Testa'] },
+    fibroTriggers:{ t:'Fibro: possibili fattori', items:['Freddo o umidità','Cambio di tempo','Stress','Sforzo fisico','Poco sonno','Troppo ferma','Ciclo','Malanno','Viaggio'] },
+    fibroHelps:   { t:'Fibro: cosa ha aiutato', items:['Calore','Riposo','Stretching','Camminata','Doccia calda','Massaggio','Respiro o meditazione','Dosare le energie'] },
+    headWhere:    { t:'Cefalea: dove', items:['Tutta la testa','Fronte','Tempie','Dietro gli occhi','Nuca','Lato sinistro','Lato destro','A fascia'] },
+    headKind:     { t:'Cefalea: com’è il dolore', items:['Pulsante','Pressione o peso','Trafittivo','Bruciore'] },
+    headSymptoms: { t:'Cefalea: sintomi', items:['Nausea','Vomito','Fastidio alla luce','Fastidio ai rumori','Fastidio agli odori','Aura (luci, zig-zag)','Peggiora muovendomi','Vertigini','Collo contratto','Lacrimazione o naso chiuso'] },
+    headTriggers: { t:'Cefalea: possibili fattori', items:['Stress','Poco sonno','Troppo sonno','Pasto saltato','Poca acqua','Ciclo','Schermi','Luce forte','Odori forti','Alcol','Caffeina','Cambio di tempo','Postura','Fine di un periodo di stress'] },
+    meds:         { t:'Farmaci', items:[] },
+};
+
+function emptyData(){ return { v:1, tasks:[], taskCats:[], shopCats:[], shopItems:[], days:[], fixedCosts:[], settings:[], rooms:[], projects:[], tidy:[], fridge:[], fridgeLog:[], photos:[], journal:[], pain:[], headaches:[], moves:[], deleted:{}, lastModified:0 }; }
 function seedDefaults(d){
     d.taskCats = DEFAULT_TASK_CATS.map(([k, name, subs], i) => ({
         id:'d_tc_' + k, name, color:CAT_COLORS[i % CAT_COLORS.length], order:i,
@@ -300,6 +334,9 @@ function normalizeData(d){
         id:String(x.id), name:String(x.name || '').trim().slice(0, 40) || 'Negozio',
         color:/^#[0-9a-f]{6}$/i.test(x.color) ? x.color : CAT_COLORS[i % CAT_COLORS.length],
         order:typeof x.order === 'number' ? x.order : i }));
+    normDiarySettings(st);                           // diari (v1.7)
+    const tb = (st.tabs && typeof st.tabs === 'object') ? st.tabs : {};   // schede attive (v1.7)
+    st.tabs = {}; TAB_KEYS.forEach(k => { st.tabs[k] = tb[k] !== false; });
     if (!st.shops.some(x => x.id === st.mainShop)) st.mainShop = st.shops.length ? [...st.shops].sort((a, b) => a.order - b.order)[0].id : null;
     // ── Frigo ──
     d.fridge = d.fridge.filter(x => x && x.name);
@@ -386,6 +423,8 @@ function normalizeData(d){
         x.done = Array.isArray(x.done) ? x.done.filter(e => e && e.title).map(e => ({ ts:Number(e.ts) || 0, taskId:String(e.taskId || ''), title:String(e.title), cost:normCost(e.cost, 0, OTHER_COST_MAX) ?? 0 })) : [];
         x.skipFixed = Array.isArray(x.skipFixed) ? x.skipFixed.map(String) : [];
     });
+    normDiary(d);
+    normMoves(d);
     return d;
 }
 let _loadError = false;
@@ -422,6 +461,7 @@ function loadUi(){
         showDoneProjects: !!u.showDoneProjects,
         tidyRoom: u.tidyRoom || null,
         timer: (u.timer && typeof u.timer === 'object' && u.timer.total) ? u.timer : null,
+        diaryTab: ['mood','fibro','move','head','trend'].includes(u.diaryTab) ? u.diaryTab : 'mood',
     };
 }
 let ui = loadUi();
@@ -457,6 +497,7 @@ function save(){
     if (changed) { data.lastModified = now; scheduleAutoSync(); }
     persist();
     updateBadges();
+    nativePush();
 }
 snapshotSigs();
 
@@ -530,6 +571,7 @@ function applyThemeIcon(){
     if (b) { b.textContent = light ? '☀' : '☾'; b.title = light ? 'Passa al tema sera' : 'Passa al tema giorno'; }
     const m = document.querySelector('meta[name="theme-color"]');
     if (m) m.setAttribute('content', light ? THEME_COLORS.light : THEME_COLORS.dark);
+    if (NATIVE) { try { NATIVE.setBars(light); } catch (_) {} }
 }
 function toggleTheme(){
     document.body.classList.toggle('light');
@@ -538,7 +580,21 @@ function toggleTheme(){
 }
 
 // ── Navigazione ─────────────────────────────────────────────────────────────
+// Schede attivabili dalla rotellina ⚙ (Impegni sempre attiva)
+function tabOn(k){
+    if (k === 'tasks') return true;
+    const st = data.settings[0];
+    if (st && st.tabs && st.tabs[k] === false) return false;
+    return k === 'diary' ? diaryAny() : true;
+}
+function setTab(k, on){
+    settings().tabs[k] = !!on;
+    save(); renderSettings(); render();
+    showToast(on ? `${TAB_NAMES[k]} attiva` : `${TAB_NAMES[k]} nascosta: i dati restano`);
+}
 function setSection(s){
+    flushDiarySave();
+    if (!tabOn(s)) s = 'tasks';
     if (s === 'rooms' && ui.section === 'rooms') ui.roomId = null; // secondo tocco: torna all'elenco
     ui.section = s; saveUi();
     window.scrollTo(0, 0);
@@ -552,7 +608,10 @@ function setView(v){
 }
 function render(){
     _pendingRender = false;
+    if (diaryDate === _renderDay && _renderDay !== todayStr()) diaryDate = todayStr(); // passata la mezzanotte: il diario va a oggi
     _renderDay = todayStr();
+    if (!tabOn(ui.section)) ui.section = 'tasks';
+    TAB_KEYS.forEach(k => { const b = $('nav_' + k); if (b) b.classList.toggle('hidden', !tabOn(k)); });
     SECTIONS.forEach(sec => { const b = $('nav_' + sec); if (b) b.classList.toggle('active', ui.section === sec); });
     $('fabAdd').classList.toggle('hidden', ui.section !== 'tasks');
     const app = $('appContent');
@@ -560,6 +619,7 @@ function render(){
     else if (ui.section === 'rooms') renderRooms(app);
     else if (ui.section === 'tidy') renderTidy(app);
     else if (ui.section === 'fridge') renderFridge(app);
+    else if (ui.section === 'diary') renderDiary(app);
     else renderTasks(app);
     updateBadges();
 }
@@ -578,6 +638,7 @@ function updateBadges(){
         bf.textContent = urgent.length || '';
         bf.classList.toggle('alert', urgent.some(x => daysToExpiry(x) < 0));
     }
+    diaryBadge();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -743,7 +804,7 @@ function renderToday(area){
     const open = openTasks();
     const late = open.filter(t => t.date && t.date < today).sort(cmpDateUrg);
     const todays = open.filter(t => t.date === today).sort(cmpUrgTime);
-    const undated = open.filter(t => !t.date && !t.roomId).sort(cmpUrgTime);
+    const undated = open.filter(t => !t.date && (!t.roomId || !tabOn('rooms'))).sort(cmpUrgTime);
     const tomorrows = open.filter(t => t.date === tomorrow).sort(cmpUrgTime);
     const often = open.filter(t => t.postponed >= 3).sort((a, b) => b.postponed - a.postponed);
     const summary = [];
@@ -755,7 +816,8 @@ function renderToday(area){
             <div class="today-summary">${summary.join('<br>')}</div>
         </div>
         ${energyCardHtml()}
-        ${fridgeTodayHtml()}
+        ${diaryEveningHtml()}
+        ${tabOn('fridge') ? fridgeTodayHtml() : ''}
         ${late.length + todays.length ? `<button class="imprevisto-btn" onclick="openImprevisto()">Imprevisto: rimanda a domani</button>` : ''}
         ${late.length ? `<div class="block"><div class="block-title late"><span>In ritardo</span><span class="count">${late.length}</span></div>
             ${late.map(t => taskCardHtml(t, { showDate:true })).join('')}</div>` : ''}
@@ -1171,6 +1233,7 @@ function openTaskModal(id){
     $('tTitle').value = t ? t.title : '';
     formCost = t ? t.cost : null;
     fillRoomSelect(t ? t.roomId : (ui.section === 'rooms' ? ui.roomId : null));
+    $('tRoom').classList.toggle('hidden', !tabOn('rooms'));
     fillCatSelect(t ? t.catId : '');
     fillSubSelect(t ? t.subId : '');
     formUrg = t ? t.urg : 1;
@@ -2134,11 +2197,12 @@ function handleShared(sh){
     const url = extractUrl(sh.url) || extractUrl(sh.text);
     // Un link di Pinterest (o un link da solo) va nelle ispirazioni
     const onlyLink = url && !sh.text.replace(/https?:\/\/\S+/g, '').replace(/[\s\-–:]+/g, '').length;
-    if (url && (isPinterestUrl(url) || onlyLink)) {
+    if (url && (isPinterestUrl(url) || onlyLink) && tabOn('rooms')) {
         const t = sh.title && !/^https?:/i.test(sh.title) && !/pinterest/i.test(sh.title) ? sh.title : '';
         openPinModal(null, null, { url, title:t.slice(0, 80) });
         return;
     }
+    if (!tabOn('shop')) { showToast('⚠ La scheda Spesa è nascosta: riattivala dalla rotellina ⚙'); return; }
     ui.section = 'shop'; saveUi(); render();
     openImport([sh.text, sh.title].filter(Boolean).join('\n') || all);
 }
@@ -2635,6 +2699,30 @@ const HELP = {
         '<b>Stampa / PDF</b>, <b>Google Doc</b> e <b>Invia</b> esportano il negozio scelto, oppure tutto con “Tutti i negozi” (accanto ai prodotti degli altri negozi c’è scritto dove prenderli). Anche “Spesa fatta” azzera solo il negozio scelto.',
         '<b>Da WhatsApp</b>: copia il messaggio e tocca “Incolla una lista”, oppure dal messaggio <b>Condividi → Casa Hub</b>. L’app trova i prodotti (anche “2 kg di patate e il pane”) e te li fa controllare prima di aggiungerli.',
         'Metti i reparti nell’ordine del tuo supermercato con “Gestisci reparti”. Dopo la spesa tocca “Spesa fatta”.'] },
+    diary:{ t:'Diario dell’umore', b:[
+        'Ogni giorno: <b>come ti senti</b> (da molto giù a molto bene), le emozioni che provi e <b>tre cose belle</b>, anche piccolissime. Scrivere le cose belle la sera aiuta ad accorgersene di più durante il giorno.',
+        'Si salva da solo mentre scrivi. Con ❮ ❯ torni ai giorni passati: puoi compilare ieri sera anche stamattina.',
+        'Il <b>barattolo delle cose belle</b> ti ripesca una cosa bella di un altro giorno. Utile nelle giornate storte.',
+        'Se usi i cucchiaini, in alto vedi il check-in e le energie di quel giorno. Dopo le 19, in Impegni → Oggi, compare un invito a scrivere (si spegne dalla rotellina ⚙).'] },
+    fibro:{ t:'Diario della fibromialgia', b:[
+        'Una scheda al giorno: <b>dolore</b> e <b>stanchezza</b> da 0 a 10, le zone, la rigidità al risveglio, la nebbia mentale, il sonno e se è una giornata di <b>riacutizzazione</b>.',
+        'Segna anche i <b>possibili fattori</b>, <b>cosa ha aiutato</b> e i <b>farmaci</b>. Con “+ Altro” aggiungi voci tue; dalla rotellina ⚙ → Voci e farmaci nascondi quelle che non ti servono.',
+        'Tocca di nuovo un valore per toglierlo. Se oggi il dolore arriva a 7 o segni un flare, l’app ti propone di rifare il check-in dei cucchiaini.',
+        'In <b>Mese</b> vedi il mese, i collegamenti con sonno e cucchiaini e puoi stampare un resoconto per il medico.'] },
+    move:{ t:'Movimento', b:[
+        'Nel diario della fibro segna il movimento del giorno: tipo, minuti e intensità (moderata = riesci a parlare ma non a cantare). Per i giorni senza niente tocca “Oggi riposo”, così contano anche quelli.',
+        'Nell’app Android i dati del Fitbit arrivano da <b>Health Connect</b>: passi, minuti per intensità calcolati dal battito e allenamenti. Se il Fitbit scambia le pulizie per cardio, tocca l’attività e correggila: vale solo per i tuoi confronti.',
+        '<b>Quanto movimento ti fa bene</b>: il dolore (o la stanchezza) medio nelle varie fasce di movimento, lo stesso giorno, il giorno dopo o due giorni dopo. Nella fibromialgia l’effetto di uno sforzo spesso arriva il giorno dopo.',
+        'Servono circa 3 settimane di dati per vedere qualcosa. Sono correlazioni, non prove di causa. I <b>consigli</b> seguono le linee guida della Società Brasiliana di Reumatologia: da concordare con medico o fisioterapista.'] },
+    head:{ t:'Diario delle cefalee', b:[
+        'Quando inizia, tocca <b>+ Mal di testa</b>: è già impostato su adesso e “ce l’ho ancora”. Quando passa, tocca <b>È passato</b>.',
+        'Per un mal di testa già finito togli la spunta “Ce l’ho ancora” e scrivi quando è finito (se è passato la mezzanotte, l’app lo capisce da sola).',
+        '<b>Farmaci</b>: ogni tocco aggiunge una dose con l’ora; poi segna se ha funzionato. I giorni con farmaci si contano a parte: da 10 al mese in su (15 per paracetamolo o antinfiammatori da soli) conviene parlarne con il medico.',
+        'Intensità, sede, tipo di dolore, sintomi e quanto ti ha limitato sono le stesse voci dei diari delle cefalee usati dai neurologi.'] },
+    trend:{ t:'Il mese', b:[
+        'Il mese in un colpo d’occhio: l’umore giorno per giorno, il dolore della fibro con i giorni di mal di testa, i farmaci e cosa ha funzionato. Tocca un giorno per aprirlo.',
+        '<b>Collegamenti</b>: semplici confronti sui tuoi ultimi 90 giorni (per esempio il dolore dopo una notte storta). Compaiono quando ci sono abbastanza dati.',
+        '<b>Stampa o PDF per il medico</b>: un resoconto con le tabelle del mese o degli ultimi 3 mesi. L’umore è facoltativo e non include mai le cose belle e le note.'] },
     sync:{ t:'Sync e backup', b:[
         'Collegando uno script Google (le istruzioni sono qui sotto) usi l’app su più dispositivi: i dati stanno in un tuo Foglio Google, le foto in una cartella del tuo Drive.',
         'Senza sync tutto resta su questo dispositivo. Il backup esporta i dati in un file, ma non le foto.'] },
@@ -2650,18 +2738,23 @@ function openHelp(topic){
 }
 const TOUR = [
     { i:'⌂', t:'Ti do il benvenuto in Casa Hub', b:'Impegni di casa, energie, riordino, stanze e spesa in un posto solo. In un minuto ti mostro come funziona. Puoi ritrovare tutto toccando i <b>?</b> nelle schermate.' },
+    { i:'☰', t:'Scegli le tue schede', tabs:true, b:'Tieni solo quello che ti serve. Le schede spente spariscono dalla barra in basso, ma i dati restano: puoi riaccenderle quando vuoi dalla rotellina ⚙.' },
     { i:'✓', t:'Impegni', b:'Con <b>+</b> aggiungi un impegno, con urgenza, data e ripetizione. Tocca il cerchio quando l’hai fatto, oppure tocca il nome per rimandarlo. Se arriva un imprevisto, un tasto sposta tutto a domani.' },
     { i:'🥄', t:'Le tue energie', spoons:true, b:'Ogni mattina un piccolo check-in stima i tuoi <b>cucchiaini</b>. Ogni impegno ne costa un po’ (anche zero o a quarti). Se la giornata è troppo piena, l’app ti dice cosa spostare.' },
-    { i:'◷', t:'Riordino', b:'15 minuti al giorno, una stanza alla volta, con un timer. Niente perfezionismo: quando suona, ti fermi.' },
-    { i:'▣', t:'Stanze', b:'Per ogni stanza: la lista delle cose da fare, le foto di com’è e di come la vorresti e le bacheche di <b>Pinterest</b> con le idee. Sulle foto puoi <b>scrivere e disegnare</b>, anche con la pennina.' },
-    { i:'❄', t:'Frigo', b:'Segna cosa c’è e quando scade: l’app ti mostra cosa consumare per primo e, se colleghi la sync, ti manda un promemoria ogni mattina. Dopo la spesa ti propone di mettere via i prodotti freschi.' },
-    { i:'🛒', t:'Spesa', b:'Spunta quello che serve, anche negozio per negozio: la lista si stampa divisa per reparti, diventa un Google Doc o parte su WhatsApp. E se qualcuno ti scrive cosa comprare, condividi il messaggio a Casa Hub.' },
+    { i:'◷', t:'Riordino', tab:'tidy', b:'15 minuti al giorno, una stanza alla volta, con un timer. Niente perfezionismo: quando suona, ti fermi.' },
+    { i:'▣', t:'Stanze', tab:'rooms', b:'Per ogni stanza: la lista delle cose da fare, le foto di com’è e di come la vorresti e le bacheche di <b>Pinterest</b> con le idee. Sulle foto puoi <b>scrivere e disegnare</b>, anche con la pennina.' },
+    { i:'❄', t:'Frigo', tab:'fridge', b:'Segna cosa c’è e quando scade: l’app ti mostra cosa consumare per primo e, se colleghi la sync, ti manda un promemoria ogni mattina. Dopo la spesa ti propone di mettere via i prodotti freschi.' },
+    { i:'✎', t:'Diario', tab:'diary', b:'Come ti senti e <b>tre cose belle</b> al giorno, il diario del <b>dolore della fibro</b> e quello delle <b>cefalee</b>, collegati ai cucchiaini. In Mese vedi il mese e stampi un resoconto per il medico.' },
+    { i:'🛒', t:'Spesa', tab:'shop', b:'Spunta quello che serve, anche negozio per negozio: la lista si stampa divisa per reparti, diventa un Google Doc o parte su WhatsApp. E se qualcuno ti scrive cosa comprare, condividi il messaggio a Casa Hub.' },
     { i:'☁', t:'Su più dispositivi', b:'Dal tasto con la nuvoletta in alto colleghi la sincronizzazione con Google: dati e foto restano tuoi, nel tuo Drive. Fatto questo, si comincia!' },
 ];
 let tourIdx = 0;
 function openTour(){ tourIdx = 0; renderTour(); openModal('modalTour'); }
+function tourSteps(){ return TOUR.filter(x => !x.tab || tabOn(x.tab)); }
 function renderTour(){
-    const s = TOUR[tourIdx], last = tourIdx === TOUR.length - 1;
+    const steps = tourSteps();
+    tourIdx = clamp(tourIdx, 0, steps.length - 1);
+    const s = steps[tourIdx], last = tourIdx === steps.length - 1;
     $('tourBody').innerHTML = `
         <button class="tour-skip" onclick="finishTour()">Salta</button>
         <div class="tour-icon">${s.i}</div>
@@ -2669,7 +2762,9 @@ function renderTour(){
         <p class="tour-text">${s.b}</p>
         ${s.spoons ? `<label class="check-row tour-toggle"><input type="checkbox" ${spoonsOn() ? 'checked' : ''} onchange="settings().spoons=this.checked;save();_pendingRender=true;">
             <span>Voglio usare i cucchiaini (si può cambiare quando vuoi dalla rotellina ⚙)</span></label>` : ''}
-        <div class="tour-dots">${TOUR.map((_, i) => `<i class="${i === tourIdx ? 'on' : ''}"></i>`).join('')}</div>
+        ${s.tabs ? `<div class="tour-tabs">${TAB_KEYS.map(k => `<label class="check-row"><input type="checkbox" ${settings().tabs[k] ? 'checked' : ''} onchange="settings().tabs[${jsArg(k)}]=this.checked;save();_pendingRender=true;">
+            <span><b>${TAB_NAMES[k]}</b> · ${TAB_DESC[k]}</span></label>`).join('')}</div>` : ''}
+        <div class="tour-dots">${steps.map((_, i) => `<i class="${i === tourIdx ? 'on' : ''}"></i>`).join('')}</div>
         <div class="modal-btns">
             ${tourIdx ? `<button class="btn btn-secondary" onclick="tourIdx--;renderTour()">Indietro</button>` : ''}
             <button class="btn btn-primary" onclick="${last ? 'finishTour()' : 'tourIdx++;renderTour()'}">${last ? 'Iniziamo' : 'Avanti'}</button>
@@ -2680,6 +2775,7 @@ function finishTour(){
     ui.tourSeen = true; saveUi();
     closeModal('modalTour');
     if (first) setTimeout(maybeCheckin, 350);
+    if (first && NATIVE && !appPrefs().asked && notifState() === 'ask') setTimeout(askNotifications, 1200);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2690,7 +2786,7 @@ function tidySum(iso){ return qr(tidyOn(iso).reduce((n, x) => n + x.cost, 0)); }
 // Se il riordino quotidiano è attivo, conta come "in programma" finché non lo fai
 function tidyPlannedOn(iso){
     const st = settings();
-    if (!st.tidyDaily || iso < todayStr() || tidyOn(iso).length) return 0;
+    if (!st.tidyDaily || !tabOn('tidy') || iso < todayStr() || tidyOn(iso).length) return 0;
     return st.tidyCost;
 }
 function lastTidyOf(roomId){
@@ -3146,6 +3242,1385 @@ function saveToFridge(){
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+//  DIARIO: umore ("tre cose belle"), fibromialgia, cefalee
+//  Un record al giorno per umore e fibro (id = data), un record per attacco
+//  di mal di testa. Stessa sync per elemento del resto dell'app.
+// ═══════════════════════════════════════════════════════════════════════════
+// ── Normalizzazione (chiamata da normalizeData) ─────────────────────────────
+function normDiary(d){
+    const strList = (a, max) => Array.isArray(a) ? [...new Set(a.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 60)))].slice(0, max || 40) : [];
+    const lvl = (v, max) => (v === null || v === undefined || v === '') ? null : clamp(parseInt(v, 10) || 0, 0, max);
+    d.journal = d.journal.filter(x => isIso(x.id));
+    d.journal.forEach(x => {
+        x.mood = (x.mood === null || x.mood === undefined) ? null : clamp(parseInt(x.mood, 10) || 3, 1, 5);
+        x.feel = strList(x.feel);
+        const g = Array.isArray(x.good) ? x.good : [];
+        x.good = [0, 1, 2].map(i => typeof g[i] === 'string' ? g[i].slice(0, 300) : '');
+        x.proud = typeof x.proud === 'string' ? x.proud.slice(0, 300) : '';
+        x.note = typeof x.note === 'string' ? x.note.slice(0, 4000) : '';
+    });
+    d.pain = d.pain.filter(x => isIso(x.id));
+    d.pain.forEach(x => {
+        x.level = lvl(x.level, 10); x.fatigue = lvl(x.fatigue, 10);
+        x.stiff = lvl(x.stiff, 3); x.fog = lvl(x.fog, 3); x.sleep = lvl(x.sleep, 2);
+        x.flare = !!x.flare;
+        x.areas = strList(x.areas); x.triggers = strList(x.triggers); x.helps = strList(x.helps); x.meds = strList(x.meds);
+        x.note = typeof x.note === 'string' ? x.note.slice(0, 4000) : '';
+    });
+    d.headaches = d.headaches.filter(x => isIso(x.date));
+    d.headaches.forEach(x => {
+        x.start = parseTimeInput(x.start);
+        x.ongoing = !!x.ongoing;
+        x.endDate = !x.ongoing && isIso(x.endDate) && x.endDate >= x.date ? x.endDate : (x.ongoing ? null : x.date);
+        x.end = x.ongoing ? null : parseTimeInput(x.end);
+        x.intensity = [1, 2, 3].includes(+x.intensity) ? +x.intensity : 2;
+        x.activity = lvl(x.activity, 2);
+        x.where = strList(x.where); x.kind = strList(x.kind); x.symptoms = strList(x.symptoms); x.triggers = strList(x.triggers);
+        x.doses = Array.isArray(x.doses) ? x.doses.filter(z => z && typeof z.name === 'string' && z.name.trim()).slice(0, 12).map(z => ({
+            id:String(z.id || uid()), name:z.name.trim().slice(0, 60), date:isIso(z.date) ? z.date : x.date,
+            time:parseTimeInput(z.time), effect:DOSE_EFFECT[z.effect] ? z.effect : null })) : [];
+        x.note = typeof x.note === 'string' ? x.note.slice(0, 4000) : '';
+        x.created = typeof x.created === 'number' ? x.created : 0;
+    });
+}
+function normDiarySettings(st){
+    const dy = (st.diary && typeof st.diary === 'object') ? st.diary : {};
+    st.diary = { mood:dy.mood !== false, fibro:dy.fibro !== false, head:dy.head !== false, evening:dy.evening !== false, move:dy.move !== false };
+    st.hcAt = typeof st.hcAt === 'number' ? st.hcAt : 0;
+    st.age = (st.age === null || st.age === undefined || st.age === '' || isNaN(+st.age)) ? null : clamp(Math.round(+st.age), 10, 100);
+    const obj = o => (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    const add = obj(st.diaryAdd), hide = obj(st.diaryHide);
+    st.diaryAdd = {}; st.diaryHide = {};
+    Object.keys(DIARY_LISTS).forEach(k => {
+        const a = Array.isArray(add[k]) ? add[k] : [], h = Array.isArray(hide[k]) ? hide[k] : [];
+        st.diaryAdd[k] = [...new Set(a.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 60)))];
+        st.diaryHide[k] = [...new Set(h.filter(x => typeof x === 'string'))];
+    });
+}
+
+// ── Accesso ai dati ─────────────────────────────────────────────────────────
+function diaryOn(k){ return settings().diary[k] !== false; }
+function diaryAny(){ return ['mood', 'fibro', 'head'].some(diaryOn); }
+function journalRec(iso){ return data.journal.find(x => x.id === iso) || null; }
+function ensureJournal(iso){
+    let j = journalRec(iso);
+    if (!j) { j = { id:iso, mood:null, feel:[], good:['', '', ''], proud:'', note:'' }; data.journal.push(j); }
+    return j;
+}
+function painRec(iso){ return data.pain.find(x => x.id === iso) || null; }
+function ensurePain(iso){
+    let p = painRec(iso);
+    if (!p) { p = { id:iso, level:null, fatigue:null, stiff:null, fog:null, sleep:null, flare:false, areas:[], triggers:[], helps:[], meds:[], note:'' }; data.pain.push(p); }
+    return p;
+}
+function goodCount(j){ return j ? j.good.filter(s => s.trim()).length : 0; }
+function journalFilled(j){ return !!(j && (j.mood !== null || goodCount(j) || j.feel.length || j.proud.trim() || j.note.trim())); }
+function painFilled(p){ return !!(p && (p.level !== null || p.fatigue !== null || p.areas.length || p.flare || p.note.trim())); }
+function listItems(key){
+    const st = settings(), hidden = new Set(st.diaryHide[key] || []);
+    return [...DIARY_LISTS[key].items.filter(x => !hidden.has(x)), ...(st.diaryAdd[key] || []).filter(x => !DIARY_LISTS[key].items.includes(x))];
+}
+function ongoingHeadaches(){ return data.headaches.filter(h => h.ongoing).sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || ''))); }
+function nowTime(){ const n = new Date(); return `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`; }
+// Durata in minuti (null se mancano gli orari)
+function headMinutes(h){
+    if (!h.start) return null;
+    let endD = h.endDate || h.date, endT = h.end;
+    if (h.ongoing) { endD = todayStr(); endT = nowTime(); }
+    if (!endT) return null;
+    const toMin = (d, t) => daysBetween(h.date, d) * 1440 + (+t.slice(0, 2)) * 60 + (+t.slice(3, 5));
+    const m = toMin(endD, endT) - toMin(h.date, h.start);
+    return m >= 0 ? m : null;
+}
+function fmtDur(m){
+    if (m === null || m === undefined) return '';
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60), r = m % 60;
+    if (h >= 48) return `${Math.round(h / 24 * 10) / 10} giorni`.replace('.', ',');
+    return r ? `${h} h ${r} min` : `${h} h`;
+}
+// Giorni toccati da un attacco (dalla data di inizio alla fine, o a oggi se in corso)
+function headDays(h){
+    const last = h.ongoing ? todayStr() : (h.endDate || h.date), out = [];
+    for (let d = h.date; d <= last && out.length < 31; d = shiftDate(d, 1)) out.push(d);
+    return out;
+}
+function monthRange(off){
+    const now = new Date(), b = new Date(now.getFullYear(), now.getMonth() + off, 1);
+    return { from:localDateStr(b), to:localDateStr(new Date(b.getFullYear(), b.getMonth() + 1, 0)), y:b.getFullYear(), m:b.getMonth() };
+}
+function headStats(from, to){
+    const eps = data.headaches.filter(h => headDays(h).some(d => d >= from && d <= to));
+    const days = new Set(), medDays = new Set();
+    eps.forEach(h => {
+        headDays(h).forEach(d => { if (d >= from && d <= to) days.add(d); });
+        h.doses.forEach(z => { if (z.date >= from && z.date <= to) medDays.add(z.date); });
+    });
+    return { eps, days, medDays, strong:eps.filter(h => h.intensity === 3).length };
+}
+
+// ── Salvataggio dei campi di testo (mentre scrivi, senza ridisegnare) ──────
+let _diaryTimer = null;
+function diaryText(kind, field, val, idx){
+    const iso = diaryDate;
+    const r = kind === 'pain' ? ensurePain(iso) : ensureJournal(iso);
+    if (field === 'good') r.good[idx] = String(val).slice(0, 300);
+    else r[field] = String(val).slice(0, field === 'note' ? 4000 : 300);
+    clearTimeout(_diaryTimer);
+    _diaryTimer = setTimeout(flushDiarySave, 700);
+    if (field === 'good') { const c = $('goodCount'); if (c) c.textContent = `${goodCount(r)}/3`; }
+}
+function flushDiarySave(){
+    if (!_diaryTimer) return;
+    clearTimeout(_diaryTimer); _diaryTimer = null;
+    save();
+}
+
+// ── Sezione ─────────────────────────────────────────────────────────────────
+let diaryDate = todayStr(), diaryMonth = 0, jarPick = null, _heavyToastDay = null;
+function diaryTabs(){
+    return [['mood', 'Umore'], ['fibro', 'Fibro'], ['move', 'Movimento'], ['head', 'Cefalee'], ['trend', 'Mese']]
+        .filter(([k]) => k === 'trend' || (k === 'move' ? moveOn() : diaryOn(k)));
+}
+function setDiaryTab(k){ flushDiarySave(); ui.diaryTab = k; saveUi(); window.scrollTo(0, 0); renderDiary($('appContent')); }
+function renderDiary(app){
+    const tabs = diaryTabs();
+    if (!tabs.some(t => t[0] === ui.diaryTab)) ui.diaryTab = tabs[0][0];
+    if (diaryDate > todayStr()) diaryDate = todayStr();
+    const helpTopic = { mood:'diary', fibro:'fibro', move:'move', head:'head', trend:'trend' }[ui.diaryTab];
+    app.innerHTML = `<div class="view-toggle dy-tabs">${tabs.map(([k, l]) => `<button class="view-btn${ui.diaryTab === k ? ' active' : ''}" onclick="setDiaryTab('${k}')">${l}</button>`).join('')}${helpBtn(helpTopic)}</div>
+        <div id="diaryArea"></div>`;
+    renderDiaryArea();
+}
+function renderDiaryArea(){
+    const area = $('diaryArea');
+    if (!area) return;
+    if (ui.diaryTab === 'mood') renderMoodPage(area);
+    else if (ui.diaryTab === 'fibro') renderFibroPage(area);
+    else if (ui.diaryTab === 'head') renderHeadPage(area);
+    else if (ui.diaryTab === 'move') { renderMovePage(area); hcAutoImport(); }
+    else renderTrendPage(area);
+}
+function shiftDiaryDate(n){
+    flushDiarySave();
+    const d = shiftDate(diaryDate, n);
+    if (d > todayStr()) return;
+    diaryDate = d; jarPick = null; renderDiaryArea();
+}
+function setDiaryDate(iso){ flushDiarySave(); diaryDate = iso > todayStr() ? todayStr() : iso; jarPick = null; renderDiaryArea(); }
+function openDiaryDay(tab, iso){
+    if (iso > todayStr()) return;
+    flushDiarySave();
+    diaryDate = iso; ui.section = 'diary'; ui.diaryTab = tab; saveUi();
+    window.scrollTo(0, 0); render();
+}
+function diaryDateNav(){
+    const t = todayStr(), d = diaryDate, dt = parseLocalDate(d);
+    const label = d === t ? 'Oggi' : d === shiftDate(t, -1) ? 'Ieri' : `${DOW_FULL[dt.getDay()]}`;
+    return `<div class="dy-nav">
+        <button class="gcal-arrow" onclick="shiftDiaryDate(-1)" aria-label="Giorno prima">❮</button>
+        <div class="dy-nav-mid"><div class="gcal-nav-label">${label}</div><div class="dy-nav-sub">${dt.getDate()} ${MONTHS_IT[dt.getMonth()].toLowerCase()} ${dt.getFullYear()}</div></div>
+        <button class="gcal-arrow" onclick="shiftDiaryDate(1)" aria-label="Giorno dopo" ${d >= t ? 'disabled' : ''}>❯</button>
+    </div>${d !== t ? `<button class="link-btn dy-today" onclick="setDiaryDate(todayStr())">Torna a oggi</button>` : ''}`;
+}
+function monthNav(){
+    const r = monthRange(diaryMonth);
+    return `<div class="dy-nav">
+        <button class="gcal-arrow" onclick="diaryMonth--;renderDiaryArea()" aria-label="Mese precedente">❮</button>
+        <div class="dy-nav-mid"><div class="gcal-nav-label">${MONTHS_IT[r.m]} ${r.y}</div></div>
+        <button class="gcal-arrow" onclick="diaryMonth++;renderDiaryArea()" aria-label="Mese successivo" ${diaryMonth >= 0 ? 'disabled' : ''}>❯</button>
+    </div>`;
+}
+// Riga del check-in e dei cucchiaini di quel giorno (per vedere i collegamenti)
+function dayContextHtml(iso){
+    if (!spoonsOn() || !hasCheckin(iso)) return '';
+    const d = dayRec(iso), bits = [];
+    const names = { sleep:'sonno', body:'corpo', mind:'testa' };
+    CHECKIN_QS.forEach(q => { if (d[q.key] !== null) bits.push(`${names[q.key] || q.key}: ${q.opts[d[q.key]].toLowerCase()}`); });
+    const spent = spentOn(iso);
+    return `<div class="dy-context">🥄 ${iso === todayStr() ? `${fmtSp(spent)} spesi finora su ${d.spoons}` : `${fmtSp(spent)} spesi su ${d.spoons}`}${bits.length ? ` · ${escHtml(bits.join(' · '))}` : ''}</div>`;
+}
+// Chip a scelta multipla. target: 'journal' | 'pain' | 'hf' (modulo cefalea)
+function chipsHtml(listKey, selected, target, field){
+    const items = listKey === 'feel' ? FEELINGS : listItems(listKey);
+    const all = [...items, ...selected.filter(x => !items.includes(x))];
+    return `<div class="chip-row">${all.map(x => `<button type="button" class="chip${selected.includes(x) ? ' on' : ''}" onclick="toggleDiaryChip('${target}','${field}',${jsArg(x)})">${escHtml(x)}</button>`).join('')}
+        ${listKey !== 'feel' ? `<button type="button" class="chip chip-add" onclick="openDiaryAdd('${listKey}','${target}','${field}')">+ ${listKey === 'meds' ? 'Farmaco' : 'Altro'}</button>` : ''}</div>`;
+}
+function toggleDiaryChip(target, field, val){
+    if (target === 'hf') { readHeadForm(); hfToggle(field, val); return; }
+    flushDiarySave();
+    const r = target === 'pain' ? ensurePain(diaryDate) : ensureJournal(diaryDate);
+    r[field] = r[field].includes(val) ? r[field].filter(x => x !== val) : [...r[field], val];
+    save(); keepScroll(renderDiaryArea);
+}
+// Ridisegna senza far saltare la pagina
+function keepScroll(fn){ const y = window.scrollY; fn(); window.scrollTo(0, y); }
+
+// ── Aggiunta di una voce alle liste ─────────────────────────────────────────
+let _dyAdd = null;
+function openDiaryAdd(listKey, target, field){
+    if (target === 'hf') readHeadForm();
+    _dyAdd = { listKey, target, field };
+    $('dyAddTitle').textContent = listKey === 'meds' ? 'Nuovo farmaco' : 'Nuova voce';
+    $('dyAddInput').value = '';
+    $('dyAddInput').placeholder = listKey === 'meds' ? 'Es. Paracetamolo 1000 mg' : 'Scrivi la voce';
+    $('dyAddHint').textContent = listKey === 'meds' ? 'Resta nell’elenco dei farmaci, sia per la fibro sia per le cefalee.' : `La ritrovi la prossima volta in “${DIARY_LISTS[listKey].t}”.`;
+    openModal('modalDiaryAdd');
+    setTimeout(() => $('dyAddInput').focus(), 60);
+}
+function saveDiaryAdd(){
+    const v = $('dyAddInput').value.trim().slice(0, 60);
+    if (!v || !_dyAdd) { $('dyAddInput').focus(); return; }
+    const { listKey, target, field } = _dyAdd, st = settings();
+    if (DIARY_LISTS[listKey].items.includes(v)) st.diaryHide[listKey] = st.diaryHide[listKey].filter(x => x !== v);
+    else if (!st.diaryAdd[listKey].some(x => normName(x) === normName(v))) st.diaryAdd[listKey].push(v);
+    const name = listItems(listKey).find(x => normName(x) === normName(v)) || v;
+    closeModal('modalDiaryAdd');
+    _dyAdd = null;
+    if (target === 'hf') {
+        save();
+        if (field === 'doses') hfAddDose(name);
+        else { if (!hf[field].includes(name)) hf[field].push(name); renderHeadForm(); }
+        return;
+    }
+    if (target === 'list') { save(); renderDiaryLists(); return; }
+    const r = target === 'pain' ? ensurePain(diaryDate) : ensureJournal(diaryDate);
+    if (!r[field].includes(name)) r[field].push(name);
+    save(); keepScroll(renderDiaryArea);
+}
+
+// ── Umore e tre cose belle ──────────────────────────────────────────────────
+function renderMoodPage(area){
+    const iso = diaryDate, j = journalRec(iso);
+    const mood = j ? j.mood : null, feel = j ? j.feel : [], good = j ? j.good : ['', '', ''];
+    // Barattolo: una cosa bella di un altro giorno
+    const pool = [];
+    data.journal.forEach(x => { if (x.id !== iso) x.good.forEach(s => { if (s.trim()) pool.push({ iso:x.id, s }); }); });
+    let jar = '';
+    if (pool.length >= 3) {
+        if (jarPick === null || jarPick >= pool.length) jarPick = Math.floor(Math.random() * pool.length);
+        const p = pool[jarPick];
+        jar = `<div class="block card jar-card"><div class="jar-head"><span class="jar-ico" aria-hidden="true">🫙</span><span>Dal barattolo delle cose belle</span></div>
+            <div class="jar-text">“${escHtml(p.s)}”</div>
+            <div class="jar-foot"><span>${escHtml(fmtRel(p.iso))}</span><button class="link-btn" onclick="jarPick=(jarPick+1+Math.floor(Math.random()*${Math.max(1, pool.length - 1)}))%${pool.length};keepScroll(renderDiaryArea)">Un’altra</button></div></div>`;
+    }
+    const streak = goodStreak();
+    area.innerHTML = `${diaryDateNav()}
+        ${dayContextHtml(iso)}
+        <div class="block card">
+            <div class="dy-q">Come ti senti${iso === todayStr() ? ' oggi' : ''}?</div>
+            <div class="mood-row">${MOODS.map(m => `<button type="button" class="mood-btn${mood === m.v ? ' on' : ''}" style="--mc:${MOOD_COLOR[m.v]}" onclick="setMood(${m.v})" aria-pressed="${mood === m.v}">
+                <span class="mood-e">${m.e}</span><span class="mood-l">${m.l}</span></button>`).join('')}</div>
+            <div class="field-label">Cosa provi? <span class="dy-dim">(anche più di una cosa)</span></div>
+            ${chipsHtml('feel', feel, 'journal', 'feel')}
+        </div>
+        <div class="block card good-card">
+            <div class="block-title"><span>Tre cose belle</span><span class="count" id="goodCount">${goodCount(j)}/3</span></div>
+            <p class="e-hint" style="margin-top:0;">Anche piccolissime. Non devono essere grandi: devono essere vere.</p>
+            ${[0, 1, 2].map(i => `<div class="good-row"><span class="good-n">${i + 1}</span>
+                <textarea class="good-in" rows="2" maxlength="300" placeholder="${escHtml(GOOD_PH[i])}" oninput="diaryText('journal','good',this.value,${i})">${escHtml(good[i])}</textarea></div>`).join('')}
+            <div class="field-label">Una cosa che ho fatto bene <span class="dy-dim">(facoltativa)</span></div>
+            <input type="text" maxlength="300" placeholder="Es. ho chiesto aiuto invece di fare tutto da sola" value="${escHtml(j ? j.proud : '')}" oninput="diaryText('journal','proud',this.value)">
+            <div class="field-label">Note libere</div>
+            <textarea maxlength="4000" placeholder="Quello che vuoi ricordare di oggi" oninput="diaryText('journal','note',this.value)">${escHtml(j ? j.note : '')}</textarea>
+            ${streak > 1 ? `<div class="dy-streak">${streak} giorni di fila con le tue tre cose belle</div>` : ''}
+        </div>
+        ${jar}`;
+}
+function setMood(v){
+    flushDiarySave();
+    const j = ensureJournal(diaryDate);
+    j.mood = j.mood === v ? null : v;
+    save(); keepScroll(renderDiaryArea);
+}
+function goodStreak(){
+    let d = todayStr(), n = 0;
+    if (goodCount(journalRec(d)) < 3) d = shiftDate(d, -1);
+    while (goodCount(journalRec(d)) >= 3 && n < 3650) { n++; d = shiftDate(d, -1); }
+    return n;
+}
+
+// ── Fibromialgia ────────────────────────────────────────────────────────────
+function scaleHtml(field, val, lowLbl, highLbl){
+    return `<div class="scale-row">${Array.from({ length:11 }, (_, i) => `<button type="button" class="scale-btn${val === i ? ' on' : ''}" style="--sc:${scaleColor(i)}" onclick="setPainField('${field}',${i})" aria-label="${i}">${i}</button>`).join('')}</div>
+        <div class="scale-lbls"><span>${lowLbl}</span><span>${highLbl}</span></div>`;
+}
+function scaleColor(i){ return i <= 3 ? '#a7bf8f' : i <= 6 ? '#e2b36a' : i <= 8 ? '#e88e6a' : '#d9657f'; }
+function optsHtml(field, opts, val){
+    return `<div class="chip-row">${opts.map((o, i) => `<button type="button" class="chip${val === i ? ' on' : ''}" onclick="setPainField('${field}',${i})">${o}</button>`).join('')}</div>`;
+}
+function renderFibroPage(area){
+    const iso = diaryDate, p = painRec(iso) || { level:null, fatigue:null, stiff:null, fog:null, sleep:null, flare:false, areas:[], triggers:[], helps:[], meds:[], note:'' };
+    area.innerHTML = `${diaryDateNav()}
+        ${dayContextHtml(iso)}
+        <div class="block card">
+            <div class="field-label" style="margin-top:0;">Dolore</div>
+            ${scaleHtml('level', p.level, 'Nessuno', 'Il peggiore')}
+            <div class="field-label">Stanchezza</div>
+            ${scaleHtml('fatigue', p.fatigue, 'Nessuna', 'Esausta')}
+            <label class="check-row flare-row"><input type="checkbox" ${p.flare ? 'checked' : ''} onchange="setPainField('flare',this.checked)">
+                <span><b>Riacutizzazione</b> (giornata di flare)</span></label>
+        </div>
+        ${moveCardHtml(iso)}
+        <div class="block card">
+            <div class="field-label" style="margin-top:0;">Dove fa male</div>
+            ${chipsHtml('fibroAreas', p.areas, 'pain', 'areas')}
+            <div class="field-label">Rigidità al risveglio</div>
+            ${optsHtml('stiff', STIFF_OPTS, p.stiff)}
+            <div class="field-label">Nebbia mentale</div>
+            ${optsHtml('fog', FOG_OPTS, p.fog)}
+            <div class="field-label">Sonno</div>
+            ${optsHtml('sleep', SLEEP_OPTS, p.sleep)}
+        </div>
+        <div class="block card">
+            <div class="field-label" style="margin-top:0;">Possibili fattori</div>
+            ${chipsHtml('fibroTriggers', p.triggers, 'pain', 'triggers')}
+            <div class="field-label">Cosa ha aiutato</div>
+            ${chipsHtml('fibroHelps', p.helps, 'pain', 'helps')}
+            <div class="field-label">Farmaci presi</div>
+            ${chipsHtml('meds', p.meds, 'pain', 'meds')}
+            <div class="field-label">Note</div>
+            <textarea maxlength="4000" placeholder="Es. dolore alle spalle dopo aver steso il bucato" oninput="diaryText('pain','note',this.value)">${escHtml(p.note)}</textarea>
+        </div>
+        ${painWeekHtml(iso)}`;
+}
+function setPainField(field, v){
+    flushDiarySave();
+    const p = ensurePain(diaryDate);
+    if (field === 'flare') p.flare = !!v;
+    else p[field] = p[field] === v ? null : v;
+    save(); keepScroll(renderDiaryArea);
+    // Giornata pesante oggi: proponi di ricalcolare i cucchiaini
+    const today = todayStr();
+    if (diaryDate === today && spoonsOn() && hasCheckin(today) && _heavyToastDay !== today
+        && ((field === 'level' && p.level >= 7) || (field === 'flare' && p.flare))) {
+        _heavyToastDay = today;
+        showToast('Giornata pesante: vuoi rifare il check-in?', { label:'Check-in', fn:openCheckin });
+    }
+}
+// Ultimi 7 giorni a colpo d'occhio
+function painWeekHtml(iso){
+    const days = Array.from({ length:7 }, (_, i) => shiftDate(iso, i - 6));
+    if (!days.some(d => d !== iso && painFilled(painRec(d)))) return '';
+    return `<div class="block card"><div class="block-title"><span>Ultimi 7 giorni</span></div>
+        <div class="mini-week">${days.map(d => {
+            const p = painRec(d), dt = parseLocalDate(d), v = p ? p.level : null;
+            return `<button class="mw-day${d === iso ? ' sel' : ''}" onclick="setDiaryDate('${d}')">
+                <span class="mw-dow">${DOW_SHORT[dt.getDay()]}</span>
+                <span class="mw-val${v === null ? ' none' : ''}" style="--sc:${v === null ? 'transparent' : scaleColor(v)}">${v === null ? '·' : v}</span>
+                ${p && p.flare ? '<span class="mw-flare">flare</span>' : '<span class="mw-flare"></span>'}</button>`;
+        }).join('')}</div></div>`;
+}
+
+// ── Cefalee ─────────────────────────────────────────────────────────────────
+function headRowHtml(h){
+    const dur = headMinutes(h);
+    const time = h.start ? `dalle ${h.start}${h.ongoing ? '' : h.end ? ` alle ${h.end}${h.endDate && h.endDate !== h.date ? ` (${fmtRel(h.endDate)})` : ''}` : ''}` : '';
+    const doses = h.doses.map(z => `${z.name}${z.effect ? ` (${DOSE_EFFECT[z.effect].toLowerCase()})` : ''}`);
+    return `<div class="head-row" onclick="openHeadForm(${jsArg(h.id)})">
+        <span class="head-int" style="--hc:${HEAD_INT_COLOR[h.intensity]}">${HEAD_INT[h.intensity]}</span>
+        <span class="e-name">${escHtml(fmtRel(h.date))}${h.ongoing ? ' <b class="head-live">in corso</b>' : ''}
+            <span class="e-days">${escHtml([time, dur !== null ? fmtDur(dur) : ''].filter(Boolean).join(' · ') || 'Orari non segnati')}</span>
+            ${doses.length ? `<span class="e-days">💊 ${escHtml(doses.join(', '))}</span>` : ''}</span>
+    </div>`;
+}
+function renderHeadPage(area){
+    const r = monthRange(diaryMonth), today = todayStr();
+    const s = headStats(r.from, r.to);
+    const live = ongoingHeadaches();
+    const eps = [...s.eps].sort((a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || '')));
+    // Mini calendario del mese
+    const first = parseLocalDate(r.from), firstDow = isoDow(first), dim = +r.to.slice(8);
+    const cells = [];
+    for (let i = 1; i < firstDow; i++) cells.push('<div class="hc-cell empty"></div>');
+    for (let d = 1; d <= dim; d++) {
+        const iso = `${r.from.slice(0, 8)}${String(d).padStart(2, '0')}`;
+        const hs = s.eps.filter(h => headDays(h).includes(iso));
+        const top = hs.length ? Math.max(...hs.map(h => h.intensity)) : 0;
+        cells.push(`<div class="hc-cell${iso === today ? ' today' : ''}${top ? ' on' : ''}"${top ? ` style="--hc:${HEAD_INT_COLOR[top]}"` : ''}>
+            <span>${d}</span>${s.medDays.has(iso) ? '<i class="hc-pill" title="Farmaci"></i>' : ''}</div>`);
+    }
+    const md = s.medDays.size;
+    area.innerHTML = `
+        ${live.map(h => `<div class="live-card">
+            <div class="live-top"><span class="head-live">In corso</span> ${h.start ? `dalle ${h.start}` : ''}${h.date !== today ? ` di ${escHtml(fmtRel(h.date))}` : ''}${headMinutes(h) !== null ? ` · ${fmtDur(headMinutes(h))}` : ''}</div>
+            <div class="modal-btns"><button class="btn btn-primary" onclick="endHeadache(${jsArg(h.id)})">È passato</button><button class="btn btn-secondary" onclick="openHeadForm(${jsArg(h.id)})">Farmaci e dettagli</button></div>
+        </div>`).join('')}
+        <button class="btn btn-primary big-start" style="margin:0 0 16px;" onclick="openHeadForm()">+ Mal di testa</button>
+        <div class="block card">
+            ${monthNav()}
+            <div class="head-stats">
+                <div><b>${s.days.size}</b><span>${s.days.size === 1 ? 'giorno' : 'giorni'} con mal di testa</span></div>
+                <div><b>${md}</b><span>${md === 1 ? 'giorno' : 'giorni'} con farmaci</span></div>
+                <div><b>${s.eps.length}</b><span>${s.eps.length === 1 ? 'attacco' : 'attacchi'}${s.strong ? `, ${s.strong} ${s.strong === 1 ? 'forte' : 'forti'}` : ''}</span></div>
+            </div>
+            <div class="month-dow-header">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(d => `<div class="month-dow-label">${d}</div>`).join('')}</div>
+            <div class="hc-grid">${cells.join('')}</div>
+            <div class="energy-legend"><span><i class="lg" style="background:${HEAD_INT_COLOR[1]}"></i>Lieve</span><span><i class="lg" style="background:${HEAD_INT_COLOR[2]}"></i>Moderata</span><span><i class="lg" style="background:${HEAD_INT_COLOR[3]}"></i>Forte</span><span><i class="hc-pill inline"></i>Farmaci</span></div>
+            ${md >= 10 ? `<div class="sheet-info" style="margin:10px 0 0;">Questo mese i giorni con antidolorifici sono ${md}. Da 10 giorni al mese in su (15 se prendi solo paracetamolo o antinfiammatori) c’è il rischio di cefalea da uso eccessivo di farmaci: vale la pena parlarne con il medico.</div>` : md >= 8 ? `<div class="e-hint">Tieni d’occhio i giorni con farmaci: oltre i 10 al mese conviene parlarne con il medico.</div>` : ''}
+        </div>
+        <div class="block"><div class="block-title"><span>Attacchi del mese</span><span class="count">${eps.length || ''}</span></div>
+            ${eps.length ? `<div class="card" style="padding:6px 12px;">${eps.map(headRowHtml).join('')}</div>` : `<div class="empty-note">Nessun mal di testa segnato in questo mese.</div>`}</div>`;
+}
+function endHeadache(id){
+    const h = data.headaches.find(x => x.id === id);
+    if (!h) return;
+    h.ongoing = false; h.endDate = todayStr(); h.end = nowTime();
+    save(); render();
+    showToast(`Finito${headMinutes(h) !== null ? ` dopo ${fmtDur(headMinutes(h))}` : ''}`, h.doses.some(z => !z.effect) ? { label:'Com’è andato il farmaco?', fn:() => openHeadForm(id) } : null);
+}
+
+// Modulo di un attacco
+let hf = null;
+function openHeadForm(id){
+    const h = id ? data.headaches.find(x => x.id === id) : null;
+    hf = h ? JSON.parse(JSON.stringify(h)) : { id:null, date:todayStr(), start:nowTime(), ongoing:true, endDate:null, end:null, intensity:2,
+        where:[], kind:[], symptoms:[], triggers:[], activity:null, doses:[], note:'' };
+    hf._isNew = !h;
+    renderHeadForm();
+    openModal('modalHead');
+}
+function readHeadForm(){
+    if (!hf || !$('hfDate')) return;
+    const dv = $('hfDate').value;
+    if (isIso(dv) && dv <= todayStr()) hf.date = dv;
+    hf.start = parseTimeInput($('hfStart').value);
+    if (!hf.ongoing) {
+        const ed = $('hfEndDate').value;
+        hf.endDate = isIso(ed) ? ed : hf.date;
+        hf.end = parseTimeInput($('hfEnd').value);
+    }
+    hf.doses.forEach((z, i) => { const t = $('dz' + i); if (t) z.time = parseTimeInput(t.value); });
+    hf.note = $('hfNote').value;
+}
+function hfToggle(field, val){
+    hf[field] = hf[field].includes(val) ? hf[field].filter(x => x !== val) : [...hf[field], val];
+    renderHeadForm();
+}
+function hfSet(field, v){
+    readHeadForm();
+    if (field === 'ongoing') {
+        hf.ongoing = !!v;
+        if (!hf.ongoing && !hf.end) {
+            const fromToday = hf.date >= shiftDate(todayStr(), -1) && !hf._isNew; // attacco in corso da ieri o oggi: finisce adesso
+            hf.endDate = hf.date === todayStr() || fromToday ? todayStr() : hf.date;
+            hf.end = hf.date === todayStr() || fromToday ? nowTime() : null;
+        }
+    } else hf[field] = (field === 'activity' && hf[field] === v) ? null : v;
+    renderHeadForm();
+}
+function hfAddDose(name){
+    readHeadForm();
+    hf.doses.push({ id:uid(), name, date:null, time:hf.date === todayStr() ? nowTime() : hf.start, effect:null });
+    renderHeadForm();
+}
+function hfDoseEffect(i, e){ readHeadForm(); const z = hf.doses[i]; if (z) z.effect = z.effect === e ? null : e; renderHeadForm(); }
+function hfRemoveDose(i){ readHeadForm(); hf.doses.splice(i, 1); renderHeadForm(); }
+function renderHeadForm(){
+    const sc = $('headBody').scrollTop;
+    const meds = listItems('meds');
+    $('headBody').innerHTML = `
+        <div class="modal-title">${hf._isNew ? 'Mal di testa' : 'Modifica mal di testa'} ${helpBtn('head')}</div>
+        <div class="field-row">
+            <div><div class="field-label" style="margin-top:0;">Giorno</div><input type="date" id="hfDate" value="${hf.date}" max="${todayStr()}"></div>
+            <div><div class="field-label" style="margin-top:0;">Inizio</div><input type="time" id="hfStart" value="${hf.start || ''}"></div>
+        </div>
+        <label class="check-row"><input type="checkbox" ${hf.ongoing ? 'checked' : ''} onchange="hfSet('ongoing',this.checked)"> Ce l’ho ancora</label>
+        ${hf.ongoing ? '' : `<div class="field-row">
+            <div><div class="field-label" style="margin-top:4px;">Finito il</div><input type="date" id="hfEndDate" value="${hf.endDate || hf.date}" max="${todayStr()}"></div>
+            <div><div class="field-label" style="margin-top:4px;">Alle</div><input type="time" id="hfEnd" value="${hf.end || ''}"></div>
+        </div>`}
+        <div class="field-label">Intensità</div>
+        <div class="int-row">${[1, 2, 3].map(n => `<button type="button" class="int-btn${hf.intensity === n ? ' on' : ''}" style="--hc:${HEAD_INT_COLOR[n]}" onclick="hfSet('intensity',${n})">${HEAD_INT[n]}</button>`).join('')}</div>
+        <div class="field-label">Dove</div>
+        ${chipsHtml('headWhere', hf.where, 'hf', 'where')}
+        <div class="field-label">Com’è il dolore</div>
+        ${chipsHtml('headKind', hf.kind, 'hf', 'kind')}
+        <div class="field-label">Altri sintomi</div>
+        ${chipsHtml('headSymptoms', hf.symptoms, 'hf', 'symptoms')}
+        <div class="field-label">Quanto ti ha limitato</div>
+        <div class="chip-row">${HEAD_ACT.map((l, i) => `<button type="button" class="chip${hf.activity === i ? ' on' : ''}" onclick="hfSet('activity',${i})">${l}</button>`).join('')}</div>
+        <div class="field-label">Farmaci <span class="dy-dim">(tocca per aggiungere una dose)</span></div>
+        <div class="chip-row">${meds.map(m => `<button type="button" class="chip" onclick="hfAddDose(${jsArg(m)})">${escHtml(m)}</button>`).join('')}
+            <button type="button" class="chip chip-add" onclick="openDiaryAdd('meds','hf','doses')">+ Farmaco</button></div>
+        ${hf.doses.map((z, i) => `<div class="dose-row">
+            <div class="dose-top"><span class="dose-name">💊 ${escHtml(z.name)}</span><input type="time" id="dz${i}" value="${z.time || ''}" aria-label="Ora della dose"><button class="shop-edit" onclick="hfRemoveDose(${i})" aria-label="Togli">✕</button></div>
+            <div class="chip-row" style="margin:6px 0 0;">${Object.entries(DOSE_EFFECT).map(([k, l]) => `<button type="button" class="chip sm${z.effect === k ? ' on' : ''}" onclick="hfDoseEffect(${i},'${k}')">${l}</button>`).join('')}</div>
+        </div>`).join('')}
+        <div class="field-label">Possibili fattori</div>
+        ${chipsHtml('headTriggers', hf.triggers, 'hf', 'triggers')}
+        <div class="field-label">Note</div>
+        <textarea id="hfNote" maxlength="4000" placeholder="Es. iniziato dopo il turno in biblioteca">${escHtml(hf.note)}</textarea>
+        <div class="modal-btns">
+            <button class="btn btn-primary" onclick="saveHeadForm()">Salva</button>
+            <button class="btn btn-secondary" onclick="closeModal('modalHead')">Annulla</button>
+        </div>
+        ${hf._isNew ? '' : `<button class="btn btn-danger-ghost" onclick="deleteHeadache()">Elimina</button>`}`;
+    $('headBody').scrollTop = sc;
+}
+function saveHeadForm(){
+    readHeadForm();
+    if (!isIso(hf.date)) { showToast('⚠ Scegli il giorno'); return; }
+    if (!hf.ongoing) {
+        if (!hf.endDate || hf.endDate < hf.date) hf.endDate = hf.date;
+        if (hf.start && hf.end && hf.endDate === hf.date && hf.end < hf.start) hf.endDate = shiftDate(hf.date, 1); // passato la mezzanotte
+        if (hf.endDate > todayStr()) hf.endDate = todayStr();
+    }
+    // Giorno di ogni dose: se l'ora è prima dell'inizio, era il giorno dopo
+    hf.doses.forEach(z => {
+        const crosses = hf.ongoing ? hf.date < todayStr() : (hf.endDate || hf.date) > hf.date;
+        z.date = (z.time && hf.start && z.time < hf.start && crosses) ? shiftDate(hf.date, 1) : hf.date;
+        if (z.date > todayStr()) z.date = todayStr();
+    });
+    const isNew = hf._isNew;
+    const rec = { id:hf.id || uid(), date:hf.date, start:hf.start, ongoing:hf.ongoing, endDate:hf.ongoing ? null : hf.endDate, end:hf.ongoing ? null : hf.end,
+        intensity:hf.intensity, where:hf.where, kind:hf.kind, symptoms:hf.symptoms, triggers:hf.triggers, activity:hf.activity,
+        doses:hf.doses.map(z => ({ id:z.id, name:z.name, date:z.date, time:z.time, effect:z.effect })), note:String(hf.note || '').slice(0, 4000),
+        created:hf.created || Date.now() };
+    const i = data.headaches.findIndex(x => x.id === rec.id);
+    if (i >= 0) data.headaches[i] = Object.assign(data.headaches[i], rec); else data.headaches.push(rec);
+    save(); closeModal('modalHead'); render();
+    const today = todayStr();
+    if (isNew && headDays(rec).includes(today) && spoonsOn() && hasCheckin(today) && _heavyToastDay !== today && (rec.intensity === 3 || rec.activity === 2)) {
+        _heavyToastDay = today;
+        showToast('Segnato. Con un mal di testa così, vuoi rifare il check-in?', { label:'Check-in', fn:openCheckin });
+    } else showToast(isNew ? (rec.ongoing ? 'Segnato. Quando passa, tocca “È passato”' : 'Segnato') : 'Salvato');
+}
+function deleteHeadache(){
+    const id = hf && hf.id;
+    if (!id) return;
+    confirmDialog({ title:'Eliminare questo mal di testa?', msg:'Sparisce dal diario e dai riepiloghi.' }, () => {
+        const before = data.headaches.find(x => x.id === id);
+        data.headaches = data.headaches.filter(x => x.id !== id);
+        save(); closeModal('modalHead'); render();
+        if (before) showToast('Eliminato', { label:'Annulla', fn:() => { data.headaches.push(before); save(); render(); } });
+    });
+}
+
+// ── Andamento ───────────────────────────────────────────────────────────────
+function avgOf(arr){ return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null; }
+function fmt1(n){ return n === null ? '—' : (Math.round(n * 10) / 10).toString().replace('.', ','); }
+function topCounts(lists, n){
+    const m = new Map();
+    lists.forEach(l => l.forEach(x => m.set(x, (m.get(x) || 0) + 1)));
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n || 3);
+}
+function topHtml(label, arr){
+    return arr.length ? `<div class="tr-row"><span class="tr-lbl">${label}</span><span>${arr.map(([k, c]) => `${escHtml(k)} <i>${c}</i>`).join(', ')}</span></div>` : '';
+}
+function renderTrendPage(area){
+    const r = monthRange(diaryMonth), today = todayStr();
+    const days = [];
+    for (let d = r.from; d <= r.to; d = shiftDate(d, 1)) days.push(d);
+    const pains = days.map(painRec).filter(painFilled);
+    const journals = days.map(journalRec).filter(j => j && j.mood !== null);
+    const hs = headStats(r.from, r.to);
+    let html = monthNav();
+    // Umore: un quadratino colorato per giorno
+    if (diaryOn('mood')) {
+        const first = isoDow(parseLocalDate(r.from));
+        const cells = [];
+        for (let i = 1; i < first; i++) cells.push('<div class="mc-cell empty"></div>');
+        days.forEach(d => {
+            const j = journalRec(d), m = j ? j.mood : null;
+            cells.push(`<button class="mc-cell${d === today ? ' today' : ''}${d > today ? ' future' : ''}"${m ? ` style="--mc:${MOOD_COLOR[m]}"` : ''} onclick="openDiaryDay('mood','${d}')" ${d > today ? 'disabled' : ''}>
+                <span>${+d.slice(8)}</span>${m ? `<i>${MOODS[m - 1].e}</i>` : goodCount(j) ? '<i>·</i>' : ''}</button>`);
+        });
+        const avg = avgOf(journals.map(j => j.mood));
+        const feelTop = topCounts(days.map(journalRec).filter(Boolean).map(j => j.feel), 4);
+        const goodDays = days.filter(d => goodCount(journalRec(d)) >= 3).length;
+        html += `<div class="block card"><div class="block-title"><span>Umore</span><span class="count">${journals.length ? `media ${fmt1(avg)} su 5` : ''}</span></div>
+            <div class="month-dow-header">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(d => `<div class="month-dow-label">${d}</div>`).join('')}</div>
+            <div class="mc-grid">${cells.join('')}</div>
+            ${journals.length ? `<div class="tr-list">${topHtml('Emozioni più frequenti', feelTop)}
+                <div class="tr-row"><span class="tr-lbl">Giorni con tre cose belle</span><span>${goodDays}</span></div></div>` : `<div class="empty-note" style="margin-top:10px;">Niente ancora in questo mese.</div>`}
+        </div>`;
+    }
+    // Fibro: barre del dolore, con i giorni di mal di testa sotto
+    if (diaryOn('fibro')) {
+        const bars = days.map(d => {
+            const p = painRec(d), v = p ? p.level : null, hd = hs.days.has(d);
+            return `<div class="ch-col" title="${fmtDate(d)}${v !== null ? `: dolore ${v}` : ''}${hd ? ', mal di testa' : ''}" onclick="openDiaryDay('fibro','${d}')">
+                <div class="ch-area">${v !== null ? `<div class="pb${p.flare ? ' flare' : ''}" style="height:${Math.max(4, v * 10)}%;--sc:${scaleColor(v)}"></div>` : ''}</div>
+                <span class="pb-head${hd ? ' on' : ''}"></span>
+                <span class="ch-lbl${d === today ? ' today' : ''}">${+d.slice(8) % 5 === 0 || +d.slice(8) === 1 ? +d.slice(8) : ''}</span></div>`;
+        }).join('');
+        html += `<div class="block card"><div class="block-title"><span>Fibro</span><span class="count">${pains.length} ${pains.length === 1 ? 'giorno segnato' : 'giorni segnati'}</span></div>
+            ${pains.length ? `<div class="chart pain-chart">${bars}</div>
+            <div class="energy-legend"><span><i class="lg" style="background:#a7bf8f"></i>0–3</span><span><i class="lg" style="background:#e2b36a"></i>4–6</span><span><i class="lg" style="background:#d9657f"></i>7–10</span><span><i class="lg flare-lg"></i>Flare</span>${diaryOn('head') ? '<span><i class="pb-head on inline"></i>Mal di testa</span>' : ''}</div>
+            <div class="tr-list">
+                <div class="tr-row"><span class="tr-lbl">Dolore medio</span><span>${fmt1(avgOf(pains.filter(p => p.level !== null).map(p => p.level)))}</span></div>
+                <div class="tr-row"><span class="tr-lbl">Stanchezza media</span><span>${fmt1(avgOf(pains.filter(p => p.fatigue !== null).map(p => p.fatigue)))}</span></div>
+                <div class="tr-row"><span class="tr-lbl">Giorni di flare</span><span>${pains.filter(p => p.flare).length}</span></div>
+                ${topHtml('Zone più colpite', topCounts(pains.map(p => p.areas)))}
+                ${topHtml('Fattori più segnati', topCounts(pains.map(p => p.triggers)))}
+                ${topHtml('Cosa ha aiutato', topCounts(pains.map(p => p.helps)))}
+            </div>` : `<div class="empty-note">Niente ancora in questo mese.</div>`}
+        </div>`;
+    }
+    if (diaryOn('head')) {
+        const doses = [];
+        hs.eps.forEach(h => h.doses.forEach(z => doses.push(z)));
+        const byMed = new Map();
+        doses.forEach(z => { const e = byMed.get(z.name) || { n:0, ok:0, part:0, no:0 }; e.n++; if (z.effect) e[z.effect]++; byMed.set(z.name, e); });
+        html += `<div class="block card"><div class="block-title"><span>Cefalee</span><span class="count">${hs.days.size} ${hs.days.size === 1 ? 'giorno' : 'giorni'}</span></div>
+            ${hs.eps.length ? `<div class="tr-list">
+                <div class="tr-row"><span class="tr-lbl">Attacchi</span><span>${hs.eps.length} (${[1, 2, 3].map(n => `${hs.eps.filter(h => h.intensity === n).length} ${HEAD_INT[n].toLowerCase()}`).join(', ')})</span></div>
+                <div class="tr-row"><span class="tr-lbl">Durata media</span><span>${fmtDur((() => { const m = hs.eps.map(headMinutes).filter(x => x !== null); return m.length ? Math.round(avgOf(m)) : null; })()) || '—'}</span></div>
+                <div class="tr-row"><span class="tr-lbl">Giorni con farmaci</span><span>${hs.medDays.size}</span></div>
+                ${[...byMed.entries()].map(([k, e]) => `<div class="tr-row"><span class="tr-lbl">💊 ${escHtml(k)}</span><span>${e.n} ${e.n === 1 ? 'dose' : 'dosi'}${e.ok + e.part + e.no ? `: ha funzionato ${e.ok}, un po’ ${e.part}, niente ${e.no}` : ''}</span></div>`).join('')}
+                ${topHtml('Sintomi più frequenti', topCounts(hs.eps.map(h => h.symptoms)))}
+                ${topHtml('Fattori più segnati', topCounts(hs.eps.map(h => h.triggers)))}
+            </div>` : `<div class="empty-note">Nessun mal di testa in questo mese.</div>`}
+        </div>`;
+    }
+    const ins = insightsHtml();
+    if (ins) html += `<div class="block card"><div class="block-title"><span>Collegamenti</span><span class="count">ultimi 90 giorni</span></div>${ins}</div>`;
+    html += `<button class="btn btn-secondary" onclick="openReportModal()">Stampa o PDF per il medico</button>`;
+    area.innerHTML = html;
+}
+// Confronti semplici sui dati degli ultimi 90 giorni (solo se ci sono abbastanza giorni)
+function insightsHtml(){
+    const today = todayStr(), since = shiftDate(today, -90), out = [], MIN = 4;
+    const days = [];
+    for (let d = since; d <= today; d = shiftDate(d, 1)) days.push(d);
+    const sleepBad = d => { const p = painRec(d); if (p && p.sleep !== null) return p.sleep === 2; const c = dayRec(d); return c && c.sleep !== null ? c.sleep >= 2 : null; };
+    const pains = days.map(d => ({ d, p:painRec(d) })).filter(x => x.p && x.p.level !== null);
+    if (diaryOn('fibro')) {
+        const bad = pains.filter(x => sleepBad(x.d) === true).map(x => x.p.level), good = pains.filter(x => sleepBad(x.d) === false).map(x => x.p.level);
+        if (bad.length >= MIN && good.length >= MIN && Math.abs(avgOf(bad) - avgOf(good)) >= 1)
+            out.push(`Dopo una notte storta il dolore è in media <b>${fmt1(avgOf(bad))}</b>, dopo una notte buona <b>${fmt1(avgOf(good))}</b>.`);
+        if (spoonsOn()) {
+            const next = pains.map(x => { const y = shiftDate(x.d, -1); return hasCheckin(y) ? { over:spentOn(y) > dayRec(y).spoons, v:x.p.level } : null; }).filter(Boolean);
+            const o = next.filter(x => x.over).map(x => x.v), n = next.filter(x => !x.over).map(x => x.v);
+            if (o.length >= MIN && n.length >= MIN && avgOf(o) - avgOf(n) >= 1)
+                out.push(`Il giorno dopo aver sforato con i cucchiaini il dolore sale in media a <b>${fmt1(avgOf(o))}</b> (contro <b>${fmt1(avgOf(n))}</b>).`);
+        }
+    }
+    if (diaryOn('mood') && diaryOn('fibro')) {
+        const pairs = pains.map(x => ({ v:x.p.level, j:journalRec(x.d) })).filter(x => x.j && x.j.mood !== null);
+        const hi = pairs.filter(x => x.v >= 6).map(x => x.j.mood), lo = pairs.filter(x => x.v <= 3).map(x => x.j.mood);
+        if (hi.length >= MIN && lo.length >= MIN && Math.abs(avgOf(hi) - avgOf(lo)) >= 0.7)
+            out.push(`Nei giorni con dolore alto l’umore è in media <b>${fmt1(avgOf(hi))}</b> su 5, in quelli con poco dolore <b>${fmt1(avgOf(lo))}</b>.`);
+    }
+    if (diaryOn('head')) {
+        const hDays = new Set(); data.headaches.forEach(h => headDays(h).forEach(d => { if (d >= since) hDays.add(d); }));
+        const known = days.filter(d => sleepBad(d) !== null && d < today);
+        const after = known.filter(d => sleepBad(d)), afterGood = known.filter(d => !sleepBad(d));
+        if (hDays.size >= MIN && after.length >= MIN && afterGood.length >= MIN) {
+            const pa = after.filter(d => hDays.has(d)).length / after.length, pg = afterGood.filter(d => hDays.has(d)).length / afterGood.length;
+            if (pa - pg >= 0.15) out.push(`Il mal di testa compare nel <b>${Math.round(pa * 100)}%</b> dei giorni dopo una notte storta, nel <b>${Math.round(pg * 100)}%</b> degli altri.`);
+        }
+    }
+    if (!out.length) return '';
+    return out.map(s => `<p class="tr-insight">${s}</p>`).join('') + `<div class="e-hint">Sono solo confronti sui tuoi dati, non una diagnosi: utili da portare al medico.</div>`;
+}
+
+// ── Stampa / PDF per il medico ──────────────────────────────────────────────
+function openReportModal(){
+    const r = monthRange(diaryMonth);
+    $('reportBody').innerHTML = `
+        <div class="modal-title">Resoconto per il medico</div>
+        <p class="confirm-msg" style="margin-bottom:8px;">${MONTHS_IT[r.m]} ${r.y}. Dalla finestra di stampa puoi anche salvarlo come PDF.</p>
+        <div class="field-label">Periodo</div>
+        <div class="chip-row" id="repPeriod">${[[1, 'Questo mese'], [3, 'Ultimi 3 mesi']].map(([n, l], i) => `<button type="button" class="chip${i === 0 ? ' on' : ''}" data-n="${n}" onclick="this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c===this))">${l}</button>`).join('')}</div>
+        ${diaryOn('fibro') ? `<label class="check-row"><input type="checkbox" id="repFibro" checked> Fibromialgia</label>` : ''}
+        ${diaryOn('head') ? `<label class="check-row"><input type="checkbox" id="repHead" checked> Cefalee</label>` : ''}
+        ${diaryOn('mood') ? `<label class="check-row"><input type="checkbox" id="repMood"> Umore (solo il punteggio, senza le cose belle e le note)</label>` : ''}
+        <div class="modal-btns">
+            <button class="btn btn-primary" onclick="printReport()">Stampa</button>
+            <button class="btn btn-secondary" onclick="closeModal('modalReport')">Annulla</button>
+        </div>`;
+    openModal('modalReport');
+}
+function printReport(){
+    const on = id => { const el = $(id); return !!(el && el.checked); };
+    const per = $('repPeriod').querySelector('.chip.on'), months = per ? +per.dataset.n : 1;
+    const end = monthRange(diaryMonth), start = monthRange(diaryMonth - months + 1);
+    const from = start.from, to = end.to > todayStr() ? todayStr() : end.to;
+    const days = [];
+    for (let d = from; d <= to; d = shiftDate(d, 1)) days.push(d);
+    const fd = iso => { const d = parseLocalDate(iso); return `${DOW_SHORT[d.getDay()].toLowerCase()} ${d.getDate()}/${d.getMonth() + 1}`; };
+    const e = escHtml, join = a => e(a.join(', '));
+    const periodLbl = months === 1 ? `${MONTHS_IT[end.m]} ${end.y}` : `${MONTHS_IT[start.m]} ${start.y} – ${MONTHS_IT[end.m]} ${end.y}`;
+    let html = `<div class="p-title">Diario della salute</div><div class="p-meta">${e(periodLbl)} · stampato ${e(listTitleDate().toLowerCase())}</div>`;
+    let any = false;
+    if (on('repFibro')) {
+        const ps = days.map(d => ({ d, p:painRec(d) })).filter(x => painFilled(x.p));
+        if (ps.length) {
+            any = true;
+            const lv = ps.filter(x => x.p.level !== null).map(x => x.p.level), fa = ps.filter(x => x.p.fatigue !== null).map(x => x.p.fatigue);
+            html += `<h2 class="p-h2">Fibromialgia</h2>
+                <div class="p-sum">Giorni segnati: ${ps.length} · dolore medio ${fmt1(avgOf(lv))}/10 (max ${lv.length ? Math.max(...lv) : '—'}) · stanchezza media ${fmt1(avgOf(fa))}/10 · giorni di riacutizzazione: ${ps.filter(x => x.p.flare).length}</div>
+                <table class="p-table"><thead><tr><th>Giorno</th><th>Dolore</th><th>Stanch.</th><th>Rigidità</th><th>Nebbia</th><th>Sonno</th><th>Zone</th><th>Fattori / cosa ha aiutato</th><th>Movimento</th><th>Farmaci</th><th>Note</th></tr></thead><tbody>
+                ${ps.map(({ d, p }) => `<tr${p.flare ? ' class="p-flare"' : ''}><td>${fd(d)}${p.flare ? ' <b>flare</b>' : ''}</td><td>${p.level ?? '—'}</td><td>${p.fatigue ?? '—'}</td>
+                    <td>${p.stiff !== null ? e(STIFF_OPTS[p.stiff]) : '—'}</td><td>${p.fog !== null ? e(FOG_OPTS[p.fog]) : '—'}</td><td>${p.sleep !== null ? e(SLEEP_OPTS[p.sleep]) : '—'}</td>
+                    <td>${join(p.areas)}</td><td>${join(p.triggers)}${p.helps.length ? `${p.triggers.length ? '<br>' : ''}<i>Aiuto: ${join(p.helps)}</i>` : ''}</td><td>${moveReportCell(d)}</td><td>${join(p.meds)}</td><td>${e(p.note)}</td></tr>`).join('')}
+                </tbody></table>`;
+        }
+    }
+    if (on('repHead')) {
+        const hs = headStats(from, to);
+        const eps = [...hs.eps].sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+        if (eps.length) {
+            any = true;
+            html += `<h2 class="p-h2">Cefalee</h2>
+                <div class="p-sum">Giorni con cefalea: ${hs.days.size} · attacchi: ${eps.length} (${[1, 2, 3].map(n => `${eps.filter(h => h.intensity === n).length} ${HEAD_INT[n].toLowerCase()}`).join(', ')}) · giorni con farmaci sintomatici: ${hs.medDays.size}</div>
+                <table class="p-table"><thead><tr><th>Giorno</th><th>Orario e durata</th><th>Intensità</th><th>Sede e tipo</th><th>Sintomi</th><th>Farmaci (effetto)</th><th>Limitazione</th><th>Fattori</th><th>Note</th></tr></thead><tbody>
+                ${eps.map(h => `<tr><td>${fd(h.date)}</td><td>${h.start ? e(h.start) : ''}${h.ongoing ? ' – in corso' : h.end ? ` – ${e(h.end)}${h.endDate && h.endDate !== h.date ? ` (${fd(h.endDate)})` : ''}` : ''}${headMinutes(h) !== null ? `<br>${e(fmtDur(headMinutes(h)))}` : ''}</td>
+                    <td>${HEAD_INT[h.intensity]}</td><td>${join([...h.where, ...h.kind])}</td><td>${join(h.symptoms)}</td>
+                    <td>${e(h.doses.map(z => `${z.name}${z.time ? ' ' + z.time : ''}${z.effect ? ` (${DOSE_EFFECT[z.effect].toLowerCase()})` : ''}`).join('; '))}</td>
+                    <td>${h.activity !== null ? e(HEAD_ACT[h.activity]) : ''}</td><td>${join(h.triggers)}</td><td>${e(h.note)}</td></tr>`).join('')}
+                </tbody></table>`;
+        }
+    }
+    if (on('repMood')) {
+        const js = days.map(d => ({ d, j:journalRec(d) })).filter(x => x.j && x.j.mood !== null);
+        if (js.length) {
+            any = true;
+            html += `<h2 class="p-h2">Umore</h2><div class="p-sum">Giorni segnati: ${js.length} · media ${fmt1(avgOf(js.map(x => x.j.mood)))}/5 (1 = molto giù, 5 = molto bene)</div>
+                <table class="p-table narrow"><thead><tr><th>Giorno</th><th>Umore</th><th>Emozioni</th></tr></thead><tbody>
+                ${js.map(({ d, j }) => `<tr><td>${fd(d)}</td><td>${j.mood} – ${e(MOODS[j.mood - 1].l)}</td><td>${join(j.feel)}</td></tr>`).join('')}</tbody></table>`;
+        }
+    }
+    if (!any) { showToast('⚠ Niente da stampare in questo periodo'); return; }
+    closeModal('modalReport');
+    $('printArea').innerHTML = `<div class="p-report">${html}</div>`;
+    setTimeout(() => window.print(), 80);
+}
+
+// ── Scheda della sera in Impegni → Oggi ─────────────────────────────────────
+function diaryEveningHtml(){
+    if (!diaryOn('mood') || !settings().diary.evening) return '';
+    const h = new Date().getHours(), j = journalRec(todayStr());
+    if (h < 19 || goodCount(j) >= 3) return '';
+    return `<div class="evening-card" onclick="openDiaryDay('mood',todayStr())">
+        <span class="ev-ico" aria-hidden="true">✎</span>
+        <span><b>Com’è andata oggi?</b><br>${goodCount(j) ? `Ti mancano ${3 - goodCount(j)} ${3 - goodCount(j) === 1 ? 'cosa bella' : 'cose belle'}.` : 'Tre cose belle, anche piccole.'}</span>
+        <span class="ev-go">›</span></div>`;
+}
+function diaryBadge(){
+    const b = $('badgeDiary');
+    if (!b) return;
+    const live = diaryOn('head') && ongoingHeadaches().length;
+    const done = diaryOn('mood') && goodCount(journalRec(todayStr())) >= 3;
+    b.textContent = live ? '!' : done ? '✓' : '';
+    b.classList.toggle('alert', !!live);
+    b.classList.toggle('ok', !live && done);
+    b.title = live ? 'Mal di testa in corso' : '';
+}
+
+// ── Impostazioni dei diari ──────────────────────────────────────────────────
+function diarySettingsHtml(){
+    const dy = settings().diary;
+    const row = (k, name, desc) => `<label class="check-row set-check"><input type="checkbox" ${dy[k] ? 'checked' : ''} onchange="setDiaryFlag('${k}',this.checked)"><span><b>${name}</b><br>${desc}</span></label>`;
+    return `<div class="set-block">
+        <div class="set-name">Diario ${helpBtn('diary')}</div>
+        <p class="e-hint" style="margin-top:4px;">Scegli quali diari usare: per esempio togli la fibromialgia se non ti serve.</p>
+        ${row('mood', 'Umore e tre cose belle', 'Come ti senti, le emozioni del giorno e tre cose belle.')}
+        ${row('fibro', 'Fibromialgia', 'Dolore, stanchezza, zone, rigidità, nebbia mentale, sonno, fattori e farmaci.')}
+        ${dy.fibro ? row('move', 'Movimento', 'Attività e dati del Fitbit confrontati con il dolore, con i consigli delle linee guida.') : ''}
+        ${dy.fibro && dy.move ? `<div class="set-row" style="margin:2px 0 10px 28px;"><span class="set-desc" style="flex:1;">La tua età, per calcolare le zone del battito (facoltativa)</span>
+            <input type="number" min="10" max="100" inputmode="numeric" style="width:76px;margin:0;" value="${settings().age ?? ''}" onchange="settings().age=this.value?clamp(Math.round(+this.value),10,100):null;save();"></div>` : ''}
+        ${row('head', 'Cefalee', 'Ogni attacco con orari, intensità, sintomi, farmaci ed effetto.')}
+        ${row('evening', 'Promemoria della sera', 'Dopo le 19, in Impegni → Oggi, un invito a scrivere le tre cose belle.')}
+        <button class="btn btn-secondary" onclick="openDiaryLists()">Voci e farmaci</button>
+        <p class="e-hint">I diari sono salvati con gli altri dati e, se colleghi la sync, nel tuo Foglio Google. Non condividere l’URL dello script.</p>
+    </div>`;
+}
+function setDiaryFlag(k, on){
+    settings().diary[k] = !!on;
+    save(); _pendingRender = true; renderSettings();
+    render();
+}
+function openDiaryLists(){ renderDiaryLists(); openModal('modalDiaryLists'); }
+function renderDiaryLists(){
+    const st = settings();
+    $('diaryListsBody').innerHTML = `<div class="modal-title">Voci e farmaci</div>
+        <p class="confirm-msg" style="margin-bottom:6px;font-size:.8rem;">Tocca una voce per nasconderla o rimetterla. Le voci tue si eliminano con ✕. Quelle già usate nei giorni passati restano lì.</p>
+        ${Object.entries(DIARY_LISTS).map(([k, L]) => {
+            const hidden = new Set(st.diaryHide[k]), mine = st.diaryAdd[k].filter(x => !L.items.includes(x));
+            return `<div class="field-label">${L.t}</div><div class="chip-row">
+                ${L.items.map(x => `<button type="button" class="chip${hidden.has(x) ? ' chip-off' : ' on'}" onclick="toggleListItem('${k}',${jsArg(x)})">${escHtml(x)}</button>`).join('')}
+                ${mine.map(x => `<span class="chip on chip-mine">${escHtml(x)}<button type="button" onclick="removeListItem('${k}',${jsArg(x)})" aria-label="Elimina">✕</button></span>`).join('')}
+                <button type="button" class="chip chip-add" onclick="openDiaryAdd('${k}','list','')">+ ${k === 'meds' ? 'Farmaco' : 'Aggiungi'}</button></div>`;
+        }).join('')}
+        <button class="btn btn-secondary" onclick="closeModal('modalDiaryLists')">Fatto</button>`;
+}
+function toggleListItem(k, x){
+    const st = settings();
+    st.diaryHide[k] = st.diaryHide[k].includes(x) ? st.diaryHide[k].filter(y => y !== x) : [...st.diaryHide[k], x];
+    save(); _pendingRender = true; renderDiaryLists();
+}
+function removeListItem(k, x){
+    const st = settings();
+    st.diaryAdd[k] = st.diaryAdd[k].filter(y => y !== x);
+    save(); _pendingRender = true; renderDiaryLists();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  MOVIMENTO (fibromialgia): attività a mano + dati del Fitbit da Health
+//  Connect (solo app Android), confronto con il dolore e consigli basati
+//  sulle linee guida SBR (Società Brasiliana di Reumatologia) 2025.
+// ═══════════════════════════════════════════════════════════════════════════
+const MOVE_TYPES = {
+    walk:{ l:'Camminata', c:'aer' }, cardio:{ l:'Cardio / aerobica', c:'aer' }, bike:{ l:'Bici', c:'aer' }, dance:{ l:'Ballo', c:'aer' },
+    water:{ l:'In acqua', c:'aqua' }, strength:{ l:'Forza / pesi', c:'str' }, taichi:{ l:'Tai chi', c:'mind' }, yoga:{ l:'Yoga / pilates', c:'mind' },
+    stretch:{ l:'Stretching', c:'flex' }, cleanL:{ l:'Pulizie leggere', c:'daily' }, cleanH:{ l:'Pulizie intense', c:'daily' },
+    house:{ l:'Faccende, spesa', c:'daily' }, other:{ l:'Altro', c:'other' } };
+const MOVE_INT = { 1:'Leggera', 2:'Moderata', 3:'Intensa' };
+const MOVE_INT_HINT = { 1:'respiri normalmente, potresti cantare', 2:'riesci a parlare ma non a cantare', 3:'fai fatica a dire una frase intera' };
+const MOVE_COLORS = { l:'#c9d6b4', m:'#e2b36a', v:'#d9657f' };
+const SBR_REF = 'Linee guida della Società Brasiliana di Reumatologia sulla fibromialgia, parte I (Adv Rheumatol 2026;66:10, consenso 2025)';
+
+// ── Dati ────────────────────────────────────────────────────────────────────
+// moves: un record al giorno (id = data)
+//   man:  attività segnate a mano [{id,type,min,int}]   rest: giorno di riposo
+//   hc:   riepilogo da Health Connect {steps,light,mod,vig,rest,sleep,sessions:[{id,type,title,min,int,hr,start}],at}
+//   fix:  correzioni alle sessioni del Fitbit {idSessione:{type,int,del}}
+function normMoves(d){
+    const num = (v, max) => (v === null || v === undefined || v === '' || isNaN(+v)) ? null : clamp(Math.round(+v), 0, max);
+    d.moves = d.moves.filter(x => isIso(x.id));
+    d.moves.forEach(x => {
+        x.man = Array.isArray(x.man) ? x.man.filter(a => a && MOVE_TYPES[a.type]).slice(0, 20).map(a => ({
+            id:String(a.id || uid()), type:a.type, min:clamp(parseInt(a.min, 10) || 0, 0, 1440), int:[1, 2, 3].includes(+a.int) ? +a.int : 2 })) : [];
+        x.rest = !!x.rest;
+        if (x.hc && typeof x.hc === 'object') {
+            const h = x.hc;
+            x.hc = { steps:num(h.steps, 200000), light:num(h.light, 1440) || 0, mod:num(h.mod, 1440) || 0, vig:num(h.vig, 1440) || 0,
+                rest:num(h.rest, 250), sleep:num(h.sleep, 1440),
+                sessions:Array.isArray(h.sessions) ? h.sessions.filter(s => s && s.id).slice(0, 30).map(s => ({
+                    id:String(s.id), type:MOVE_TYPES[s.type] ? s.type : 'other', title:typeof s.title === 'string' ? s.title.slice(0, 60) : '',
+                    min:clamp(parseInt(s.min, 10) || 0, 0, 1440), int:[1, 2, 3].includes(+s.int) ? +s.int : null, hr:num(s.hr, 250),
+                    start:parseTimeInput(s.start) })) : [],
+                at:typeof h.at === 'number' ? h.at : 0 };
+        } else x.hc = null;
+        const fx = (x.fix && typeof x.fix === 'object' && !Array.isArray(x.fix)) ? x.fix : {};
+        x.fix = {};
+        Object.keys(fx).slice(0, 30).forEach(k => {
+            const f = fx[k] || {};
+            x.fix[k] = { type:MOVE_TYPES[f.type] ? f.type : null, int:[1, 2, 3].includes(+f.int) ? +f.int : null, del:!!f.del };
+        });
+    });
+}
+function moveOn(){ return diaryOn('fibro') && settings().diary.move !== false; }
+function moveRec(iso){ return data.moves.find(x => x.id === iso) || null; }
+function ensureMove(iso){
+    let m = moveRec(iso);
+    if (!m) { m = { id:iso, man:[], rest:false, hc:null, fix:{} }; data.moves.push(m); }
+    return m;
+}
+// Attività del giorno: sessioni del Fitbit (con le tue correzioni) + quelle a mano
+function dayActs(iso){
+    const m = moveRec(iso);
+    if (!m) return [];
+    const out = [];
+    if (m.hc) m.hc.sessions.forEach(s => {
+        const f = m.fix[s.id] || {};
+        if (f.del) return;
+        out.push({ src:'fit', id:s.id, type:f.type || s.type, int:f.int || s.int || 2, min:s.min, title:s.title, start:s.start, hr:s.hr, fixed:!!(f.type || f.int) });
+    });
+    m.man.forEach(a => out.push({ src:'man', id:a.id, type:a.type, int:a.int, min:a.min }));
+    return out;
+}
+// Minuti per intensità del giorno (dal battito se c'è il Fitbit, se no dalle attività)
+function dayMinutes(iso){
+    const m = moveRec(iso);
+    if (!m) return null;
+    const acts = dayActs(iso);
+    const byInt = { l:0, m:0, v:0 };
+    acts.forEach(a => { byInt[a.int === 3 ? 'v' : a.int === 2 ? 'm' : 'l'] += a.min; });
+    if (m.hc) {
+        // Il battito copre anche le pulizie e il movimento non registrato: prendi il massimo per non contare due volte
+        return { l:Math.max(m.hc.light, byInt.l), m:Math.max(m.hc.mod, byInt.m), v:Math.max(m.hc.vig, byInt.v), steps:m.hc.steps, fit:true };
+    }
+    if (!acts.length && !m.rest) return null;
+    return { ...byInt, steps:null, fit:false };
+}
+function moveMetric(iso, metric){
+    const d = dayMinutes(iso);
+    if (!d) return null;
+    if (metric === 'steps') return d.steps;
+    return d.m + d.v;
+}
+
+// ── Scheda Movimento nel diario della fibro (giorno per giorno) ────────────
+function moveCardHtml(iso){
+    if (!moveOn()) return '';
+    const m = moveRec(iso), acts = dayActs(iso), d = dayMinutes(iso);
+    const fit = m && m.hc;
+    const fitLine = fit ? `<div class="mv-fit">⌚ ${[fit.steps !== null ? `${fit.steps.toLocaleString('it-IT')} passi` : '', `${fit.mod} min moderati`, `${fit.vig} intensi`].filter(Boolean).join(' · ')}</div>` : '';
+    return `<div class="block card">
+        <div class="block-title" style="margin-top:0;"><span>Movimento</span>${d ? `<span class="count">${d.m + d.v} min attivi</span>` : ''}</div>
+        ${fitLine}
+        ${acts.length ? acts.map(a => `<div class="mv-row" onclick="openMoveEdit(${jsArg(a.src)},${jsArg(a.id)})">
+            <span class="mv-dot" style="background:${a.int === 3 ? MOVE_COLORS.v : a.int === 2 ? MOVE_COLORS.m : MOVE_COLORS.l}"></span>
+            <span class="e-name">${escHtml(MOVE_TYPES[a.type].l)} · ${a.min} min
+                <span class="e-days">${MOVE_INT[a.int]}${a.src === 'fit' ? ` · dal Fitbit${a.start ? ` alle ${a.start}` : ''}${a.title && a.title !== MOVE_TYPES[a.type].l ? ` (${escHtml(a.title)})` : ''}${a.fixed ? ' · corretta' : ''}` : ''}</span></span>
+            <span class="mv-edit">›</span></div>`).join('') : (m && m.rest ? '<div class="e-hint" style="margin:4px 0 8px;">Giorno di riposo.</div>' : '')}
+        <div class="modal-btns" style="margin-top:10px;">
+            <button class="btn btn-secondary" onclick="openMoveEdit('man','')">+ Movimento</button>
+            ${acts.length ? '' : `<button class="btn btn-secondary${m && m.rest ? ' on' : ''}" onclick="toggleRestDay()">${m && m.rest ? '✓ Riposo' : 'Oggi riposo'}</button>`}
+        </div>
+    </div>`;
+}
+function toggleRestDay(){
+    flushDiarySave();
+    const m = ensureMove(diaryDate);
+    m.rest = !m.rest;
+    save(); keepScroll(renderDiaryArea);
+}
+// Modulo: nuova attività o correzione di una sessione del Fitbit
+let mf = null;
+function openMoveEdit(src, id){
+    flushDiarySave();
+    const m = moveRec(diaryDate);
+    if (src === 'fit') {
+        const s = m && m.hc ? m.hc.sessions.find(x => x.id === id) : null;
+        if (!s) return;
+        const f = m.fix[id] || {};
+        mf = { src, id, type:f.type || s.type, int:f.int || s.int || 2, min:s.min, title:s.title, origType:s.type, origInt:s.int, hr:s.hr };
+    } else {
+        const a = m && id ? m.man.find(x => x.id === id) : null;
+        mf = a ? { src, id, type:a.type, int:a.int, min:a.min } : { src, id:'', type:'walk', int:2, min:30 };
+    }
+    renderMoveForm();
+    openModal('modalMove');
+}
+function mfSet(k, v){ if (k === 'min') v = clamp(parseInt(v, 10) || 0, 0, 1440); mf[k] = v; if (k !== 'min') renderMoveForm(); }
+function renderMoveForm(){
+    const fit = mf.src === 'fit';
+    $('moveBody').innerHTML = `
+        <div class="modal-title">${fit ? 'Attività dal Fitbit' : mf.id ? 'Modifica movimento' : 'Movimento'}</div>
+        ${fit ? `<p class="confirm-msg" style="margin-bottom:6px;">${escHtml(mf.title || MOVE_TYPES[mf.origType].l)} · ${mf.min} min${mf.hr ? ` · battito medio ${mf.hr}` : ''}. Se il Fitbit l’ha capita male (per esempio le pulizie come cardio), correggila qui: vale solo per i tuoi confronti, non cambia i dati del Fitbit.</p>` : ''}
+        <div class="field-label">Che cosa</div>
+        <div class="chip-row">${Object.entries(MOVE_TYPES).map(([k, t]) => `<button type="button" class="chip${mf.type === k ? ' on' : ''}" onclick="mfSet('type','${k}')">${t.l}</button>`).join('')}</div>
+        ${fit ? '' : `<div class="field-label">Quanti minuti</div>
+            <div class="chip-row">${[10, 20, 30, 45, 60, 90].map(n => `<button type="button" class="chip${mf.min === n ? ' on' : ''}" onclick="mfSet('min',${n});renderMoveForm()">${n}</button>`).join('')}
+            <input type="number" id="mfMin" class="mv-min" min="1" max="600" inputmode="numeric" value="${mf.min}" oninput="mfSet('min',this.value)" aria-label="Minuti"></div>`}
+        <div class="field-label">Intensità</div>
+        <div class="int-row">${[1, 2, 3].map(n => `<button type="button" class="int-btn${mf.int === n ? ' on' : ''}" style="--hc:${n === 3 ? MOVE_COLORS.v : n === 2 ? MOVE_COLORS.m : '#a7bf8f'}" onclick="mfSet('int',${n})">${MOVE_INT[n]}</button>`).join('')}</div>
+        <div class="e-hint">${MOVE_INT[mf.int]}: ${MOVE_INT_HINT[mf.int]}.</div>
+        <div class="modal-btns">
+            <button class="btn btn-primary" onclick="saveMoveForm()">Salva</button>
+            <button class="btn btn-secondary" onclick="closeModal('modalMove')">Annulla</button>
+        </div>
+        ${fit ? `<button class="btn btn-danger-ghost" onclick="saveMoveForm('del')">Non contarla</button>${mf.type !== mf.origType || (mf.origInt && mf.int !== mf.origInt) ? `<button class="link-btn" style="display:block;margin:8px auto 0;" onclick="saveMoveForm('reset')">Torna a come l’ha registrata il Fitbit</button>` : ''}`
+              : mf.id ? `<button class="btn btn-danger-ghost" onclick="saveMoveForm('del')">Elimina</button>` : ''}`;
+}
+function saveMoveForm(mode){
+    const m = ensureMove(diaryDate);
+    if (mf.src === 'fit') {
+        if (mode === 'reset') delete m.fix[mf.id];
+        else m.fix[mf.id] = mode === 'del' ? { type:null, int:null, del:true }
+            : { type:mf.type !== mf.origType ? mf.type : null, int:mf.int !== mf.origInt ? mf.int : null, del:false };
+    } else if (mode === 'del') {
+        m.man = m.man.filter(a => a.id !== mf.id);
+    } else {
+        const el = $('mfMin');
+        const min = clamp(parseInt(el ? el.value : mf.min, 10) || 0, 0, 1440);
+        if (!min) { showToast('⚠ Quanti minuti?'); return; }
+        const rec = { id:mf.id || uid(), type:mf.type, int:mf.int, min };
+        const i = m.man.findIndex(a => a.id === rec.id);
+        if (i >= 0) m.man[i] = rec; else m.man.push(rec);
+        m.rest = false;
+    }
+    save(); closeModal('modalMove'); keepScroll(renderDiaryArea);
+}
+
+// ── Analisi ─────────────────────────────────────────────────────────────────
+let mvLag = 1, mvMetric = 'active', mvOut = 'level';
+const MV_BINS = {
+    steps:{ lbl:'passi', edges:[3000, 6000, 9000], names:['meno di 3.000', '3.000–6.000', '6.000–9.000', 'più di 9.000'] },
+    active:{ lbl:'minuti moderati o intensi', edges:[10, 30, 60], names:['meno di 10 min', '10–29 min', '30–59 min', '60 min o più'] } };
+function outcome(iso){ const p = painRec(shiftDate(iso, mvLag)); return p && p[mvOut] !== null ? p[mvOut] : null; }
+function analysisDays(n){
+    const today = todayStr(), out = [];
+    for (let i = n; i >= 0; i--) {
+        const d = shiftDate(today, -i);
+        if (shiftDate(d, mvLag) > today) continue;
+        out.push(d);
+    }
+    return out;
+}
+function binIndex(v, edges){ let i = 0; while (i < edges.length && v >= edges[i]) i++; return i; }
+function moveAnalysis(){
+    const days = analysisDays(180);
+    const B = MV_BINS[mvMetric];
+    const bins = B.names.map(() => []);
+    const pairs = [];
+    days.forEach(d => {
+        const v = moveMetric(d, mvMetric), o = outcome(d);
+        if (v === null || o === null) return;
+        bins[binIndex(v, B.edges)].push(o);
+        pairs.push({ d, v, o });
+    });
+    // Per tipo di attività: dolore dopo i giorni con quell'attività vs giorni senza attività strutturate
+    const base = [], byType = {};
+    days.forEach(d => {
+        const o = outcome(d);
+        if (o === null || !dayMinutes(d)) return;
+        const acts = dayActs(d).filter(a => MOVE_TYPES[a.type].c !== 'daily');
+        if (!acts.length) { base.push(o); return; }
+        const seen = new Set();
+        acts.forEach(a => {
+            const k = a.type + '|' + a.int;
+            if (seen.has(k)) return; seen.add(k);
+            (byType[a.type] = byType[a.type] || { all:[], 1:[], 2:[], 3:[] });
+            byType[a.type][a.int].push(o);
+            if (!seen.has(a.type)) { byType[a.type].all.push(o); seen.add(a.type); }
+        });
+    });
+    // Sforzi oltre la tua media (boom-bust): molto più del solito rispetto ai 14 giorni prima
+    const bursts = [];
+    days.forEach(d => {
+        const v = moveMetric(d, 'active');
+        if (v === null || v < 20) return;
+        const prev = [];
+        for (let i = 1; i <= 14; i++) { const x = moveMetric(shiftDate(d, -i), 'active'); if (x !== null) prev.push(x); }
+        if (prev.length < 7) return;
+        const med = [...prev].sort((a, b) => a - b)[Math.floor(prev.length / 2)];
+        const p0 = painRec(d), p1 = painRec(shiftDate(d, 1));
+        if (v >= Math.max(20, med * 1.6) && p0 && p1 && p0.level !== null && p1.level !== null) bursts.push(p1.level - p0.level);
+    });
+    return { bins, pairs, base, byType, bursts };
+}
+function moveTypeStats(){
+    // Ultimi 7 e 14 giorni, per i consigli
+    const today = todayStr(), w = { aer30:0, aerMin:0, str:0, mind:0, aqua:0, flex:0, any:0, active:[] };
+    for (let i = 0; i < 7; i++) {
+        const d = shiftDate(today, -i), acts = dayActs(d);
+        let aerDay = 0, s = false, mi = false, aq = false, fl = false;
+        acts.forEach(a => {
+            const c = MOVE_TYPES[a.type].c;
+            if ((c === 'aer' || c === 'aqua') && a.int >= 2) aerDay += a.min;
+            if (c === 'str') s = true; if (c === 'mind') mi = true; if (c === 'aqua') aq = true; if (c === 'flex') fl = true;
+        });
+        if (aerDay >= 30) w.aer30++;
+        w.aerMin += aerDay;
+        if (s) w.str++; if (mi) w.mind++; if (aq) w.aqua++; if (fl) w.flex++;
+        if (acts.length) w.any++;
+        const a = moveMetric(d, 'active'); if (a !== null) w.active.push(a);
+    }
+    return w;
+}
+
+// ── Pagina Movimento ────────────────────────────────────────────────────────
+function renderMovePage(area){
+    const a = moveAnalysis(), B = MV_BINS[mvMetric];
+    const outName = mvOut === 'level' ? 'dolore' : 'stanchezza';
+    const lagName = ['lo stesso giorno', 'il giorno dopo', 'due giorni dopo'][mvLag];
+    const stats = a.bins.map((b, i) => ({ i, n:b.length, avg:avgOf(b) }));
+    const valid = stats.filter(s => s.n >= 3);
+    const best = valid.length >= 2 ? valid.reduce((x, y) => y.avg < x.avg ? y : x) : null;
+    const total = a.pairs.length, NEED = 21;
+    const binsHtml = stats.map(s => `<div class="mv-bin${best && s.i === best.i ? ' best' : ''}">
+        <div class="mv-bin-top"><span>${B.names[s.i]}</span><span class="dy-dim">${s.n} ${s.n === 1 ? 'giorno' : 'giorni'}</span></div>
+        <div class="mv-bin-bar"><i style="width:${s.n >= 3 ? Math.max(4, s.avg * 10) : 0}%;background:${s.n >= 3 ? scaleColor(Math.round(s.avg)) : 'transparent'}"></i>
+            <b>${s.n >= 3 ? fmt1(s.avg) : 'pochi dati'}</b></div>
+        ${best && s.i === best.i ? `<div class="mv-best">★ la tua zona migliore finora</div>` : ''}</div>`).join('');
+    // Tipi di attività
+    const baseAvg = a.base.length >= 3 ? avgOf(a.base) : null;
+    const types = Object.entries(a.byType).filter(([, v]) => v.all.length >= 3).sort((x, y) => avgOf(x[1].all) - avgOf(y[1].all));
+    const typeHtml = types.length ? types.map(([k, v]) => {
+        const av = avgOf(v.all), diff = baseAvg !== null ? av - baseAvg : null;
+        const ints = [1, 2, 3].filter(n => v[n].length >= 3).map(n => `${MOVE_INT[n].toLowerCase()} ${fmt1(avgOf(v[n]))} (${v[n].length})`);
+        return `<div class="tr-row"><span class="tr-lbl">${escHtml(MOVE_TYPES[k].l)} <i>${v.all.length} giorni</i></span>
+            <span>${fmt1(av)}${diff !== null && Math.abs(diff) >= 0.5 ? ` <em class="${diff < 0 ? 'mv-good' : 'mv-bad'}">${diff < 0 ? '▼' : '▲'} ${fmt1(Math.abs(diff))}</em>` : ''}${ints.length > 1 ? `<br><i>${ints.join(' · ')}</i>` : ''}</span></div>`;
+    }).join('') : `<div class="empty-note">Servono almeno 3 giorni con lo stesso tipo di attività e il ${outName} segnato ${lagName}.</div>`;
+    const burstAvg = a.bursts.length >= 3 ? avgOf(a.bursts) : null;
+    area.innerHTML = `
+        ${healthCardHtml()}
+        <div class="block card">
+            <div class="block-title" style="margin-top:0;"><span>Ultime 3 settimane</span></div>
+            ${moveChartSvg()}
+            <div class="energy-legend"><span><i class="lg" style="background:${MOVE_COLORS.l}"></i>Leggero</span><span><i class="lg" style="background:${MOVE_COLORS.m}"></i>Moderato</span><span><i class="lg" style="background:${MOVE_COLORS.v}"></i>Intenso</span><span><i class="mv-pain-lg"></i>Dolore</span></div>
+        </div>
+        <div class="block card">
+            <div class="block-title" style="margin-top:0;"><span>Quanto movimento ti fa bene</span></div>
+            <div class="chip-row">${[['active', 'Minuti attivi'], ['steps', 'Passi']].map(([k, l]) => `<button class="chip sm${mvMetric === k ? ' on' : ''}" onclick="mvMetric='${k}';keepScroll(renderDiaryArea)">${l}</button>`).join('')}
+                <span class="mv-sep"></span>${[['level', 'Dolore'], ['fatigue', 'Stanchezza']].map(([k, l]) => `<button class="chip sm${mvOut === k ? ' on' : ''}" onclick="mvOut='${k}';keepScroll(renderDiaryArea)">${l}</button>`).join('')}</div>
+            <div class="chip-row">${[0, 1, 2].map(n => `<button class="chip sm${mvLag === n ? ' on' : ''}" onclick="mvLag=${n};keepScroll(renderDiaryArea)">${['Stesso giorno', 'Giorno dopo', 'Dopo 2 giorni'][n]}</button>`).join('')}</div>
+            <p class="e-hint" style="margin:2px 0 10px;">${outName[0].toUpperCase() + outName.slice(1)} medio ${lagName}, in base ai ${B.lbl}. Più basso è meglio.</p>
+            ${binsHtml}
+            ${total < NEED ? `<div class="mv-progress"><i style="width:${Math.round(total / NEED * 100)}%"></i></div>
+                <div class="e-hint">Hai ${total} ${total === 1 ? 'giorno utile' : 'giorni utili'} su circa ${NEED} per iniziare a vedere qualcosa di affidabile (movimento + ${outName} ${lagName}).</div>` : ''}
+        </div>
+        <div class="block card">
+            <div class="block-title" style="margin-top:0;"><span>Tipi di attività</span>${baseAvg !== null ? `<span class="count">senza attività: ${fmt1(baseAvg)}</span>` : ''}</div>
+            <p class="e-hint" style="margin:0 0 6px;">${outName[0].toUpperCase() + outName.slice(1)} medio ${lagName}. ▼ = meno dei giorni senza attività. Pulizie e faccende sono escluse qui ma contano nei minuti attivi.</p>
+            <div class="tr-list">${typeHtml}</div>
+            ${burstAvg !== null ? `<div class="tr-row" style="margin-top:6px;"><span class="tr-lbl">Dopo i giorni con molto più movimento del solito <i>${a.bursts.length}</i></span><span>${burstAvg > 0 ? '+' : ''}${fmt1(burstAvg)} di dolore</span></div>` : ''}
+        </div>
+        <div class="block card">
+            <div class="block-title" style="margin-top:0;"><span>Consigli</span></div>
+            ${moveAdviceHtml(best, burstAvg)}
+        </div>`;
+}
+function moveChartSvg(){
+    const today = todayStr(), N = 21, W = 340, H = 150, top = 8, bot = 22, ch = H - top - bot;
+    const days = Array.from({ length:N }, (_, i) => shiftDate(today, i - N + 1));
+    const mins = days.map(dayMinutes);
+    const maxM = Math.max(60, ...mins.map(m => m ? m.l + m.m + m.v : 0));
+    const bw = W / N;
+    let bars = '', pts = [], labels = '';
+    days.forEach((d, i) => {
+        const m = mins[i], x = i * bw + bw * 0.18, w = bw * 0.64;
+        if (m) {
+            let y = top + ch;
+            [['v', m.v], ['m', m.m], ['l', m.l]].reverse().forEach(([k, v]) => {
+                if (!v) return;
+                const h = v / maxM * ch; y -= h;
+                bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="2" fill="${MOVE_COLORS[k]}"/>`;
+            });
+        }
+        const p = painRec(d);
+        if (p && p.level !== null) pts.push([i * bw + bw / 2, top + ch - p.level / 10 * ch, p.level]);
+        const dn = +d.slice(8);
+        if (i % 3 === 0 || i === N - 1) labels += `<text x="${(i * bw + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" class="mv-ax">${dn}</text>`;
+    });
+    const line = pts.length > 1 ? `<polyline points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="var(--text)" stroke-width="1.6" stroke-linejoin="round" opacity=".75"/>` : '';
+    const dots = pts.map(p => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.4" fill="${scaleColor(p[2])}" stroke="var(--bg2)" stroke-width="1.2"/>`).join('');
+    return `<svg class="mv-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Movimento e dolore delle ultime 3 settimane">
+        <line x1="0" x2="${W}" y1="${top + ch}" y2="${top + ch}" stroke="var(--border)"/>
+        <text x="2" y="${top + 9}" class="mv-ax" text-anchor="start">${maxM} min · dolore 10</text>
+        ${bars}${line}${dots}${labels}</svg>`;
+}
+function moveAdviceHtml(best, burstAvg){
+    const w = moveTypeStats(), tips = [];
+    // Aerobico: moderato, 30–60 min, almeno 2 volte a settimana
+    if (w.aer30 >= 2) tips.push(['✓', `Aerobico: ${w.aer30} giorni con almeno 30 minuti moderati negli ultimi 7. In linea con la linea guida (moderato, 30–60 minuti, almeno 2 volte a settimana).`]);
+    else tips.push(['◦', `Aerobico (camminata, bici, ballo, acquagym): la linea guida indica un’intensità moderata, 30–60 minuti, almeno 2 volte a settimana. Negli ultimi 7 giorni: ${w.aer30} ${w.aer30 === 1 ? 'volta' : 'volte'}. Nessun tipo è migliore degli altri: scegli quello che ti pesa meno.`]);
+    // Forza
+    if (w.str >= 2) tips.push(['✓', `Forza: ${w.str} sessioni negli ultimi 7 giorni. Continua ad aumentare il carico poco alla volta.`]);
+    else tips.push(['◦', `Forza: consigliata 2–3 volte a settimana, partendo leggera (circa il 40% del massimo che riesci a sollevare) e aumentando gradualmente. Partire piano è associato anche a un umore migliore. Negli ultimi 7 giorni: ${w.str}.`]);
+    // Combinato
+    if (w.aer30 >= 1 && w.str >= 1) tips.push(['✓', 'Stai combinando aerobico e forza: secondo la linea guida è la combinazione più efficace.']);
+    else tips.push(['◦', 'La combinazione di aerobico e forza funziona meglio dei due da soli (programmi di 13–24 settimane, sedute di 30–60 minuti, intensità che cresce).']);
+    if (w.flex >= 2 && w.str === 0 && w.aer30 === 0) tips.push(['!', 'Lo stretching da solo ha meno effetto di aerobico e forza: tienilo, ma prova ad affiancargli uno dei due.']);
+    if (w.aqua === 0) tips.push(['◦', 'In acqua: utile per dolore, funzione e sonno. Parti sotto le tue possibilità e resta su un’intensità bassa o moderata, almeno 2 volte a settimana.']);
+    if (w.mind === 0) tips.push(['◦', 'Tai chi: raccomandato, con effetti che nel lungo periodo possono pareggiare l’aerobico.']);
+    // Personali
+    if (best) tips.push(['★', `Nei tuoi dati il ${mvOut === 'level' ? 'dolore' : 'la stanchezza'} è più basso con <b>${MV_BINS[mvMetric].names[best.i]}</b> (${MV_BINS[mvMetric].lbl}). Usalo come base e sali poco alla volta.`]);
+    if (burstAvg !== null && burstAvg >= 1) tips.push(['!', `Dopo i giorni con molto più movimento del solito il dolore sale in media di ${fmt1(burstAvg)}. Meglio distribuire lo sforzo su più giorni (pacing): è la stessa logica dei cucchiaini.`]);
+    return tips.map(([i, t]) => `<div class="mv-tip"><span class="mv-tip-i${i === '✓' ? ' ok' : i === '!' ? ' warn' : i === '★' ? ' star' : ''}">${i}</span><span>${t}</span></div>`).join('') +
+        `<p class="e-hint" style="margin-top:10px;">Fonte: ${SBR_REF}. Sono indicazioni generali: programma con il medico o il fisioterapista. I confronti sui tuoi dati sono correlazioni, non prove di causa.</p>`;
+}
+
+// ── Health Connect (solo app Android) ───────────────────────────────────────
+function healthCardHtml(){
+    const last = settings().hcAt || 0;
+    if (!NATIVE || typeof NATIVE.hcSdk !== 'function') {
+        const any = data.moves.some(m => m.hc);
+        return `<div class="sheet-info" style="margin:0 0 14px;">${any ? `⌚ Dati del Fitbit importati dall’app Android${last ? ` (ultimo import ${escHtml(fmtRel(localDateStr(new Date(last))))})` : ''}.` : 'I dati del Fitbit (passi, battito, allenamenti) arrivano dall’app Android tramite Health Connect. Qui puoi segnare il movimento a mano nel diario della fibro.'}</div>`;
+    }
+    const sdk = String(NATIVE.hcSdk());
+    if (sdk === 'unavailable') return `<div class="sheet-info" style="margin:0 0 14px;">Health Connect non è disponibile su questo dispositivo. Puoi segnare il movimento a mano.</div>`;
+    return `<div class="block card hc-card">
+        <div class="block-title" style="margin-top:0;"><span>⌚ Fitbit · Health Connect</span></div>
+        <p class="e-hint" style="margin:0 0 8px;">${last ? `Ultimo aggiornamento: ${escHtml(fmtRel(localDateStr(new Date(last))))} alle ${new Date(last).toTimeString().slice(0, 5)}.` : 'Nell’app Fitbit attiva la condivisione con Health Connect, poi collega Casa Hub. I dati restano sul telefono.'}</p>
+        <div class="modal-btns" style="margin:0;">
+            ${sdk === 'update' ? `<button class="btn btn-primary" onclick="NATIVE.hcConnect()">Aggiorna Health Connect</button>`
+                : `<button class="btn btn-primary" onclick="hcImport(${last ? 14 : 30}, true)">${last ? 'Aggiorna' : 'Collega e importa'}</button>
+                   <button class="btn btn-secondary" onclick="NATIVE.hcConnect()">Permessi</button>`}
+        </div></div>`;
+}
+let _hcBusy = false;
+function hcImport(days, loud){
+    if (!NATIVE || typeof NATIVE.hcRefresh !== 'function' || _hcBusy) return;
+    _hcBusy = true;
+    const age = settings().age;
+    const maxHr = age ? Math.round(208 - 0.7 * age) : 190;
+    if (loud) showToast('Lettura da Health Connect…');
+    window._hcLoud = !!loud;
+    NATIVE.hcRefresh(days, maxHr);
+    setTimeout(() => { _hcBusy = false; }, 60000);
+}
+// Risposta di Android: { error } oppure { days: { 'YYYY-MM-DD': {...} } }
+window.hcResult = function(json){
+    _hcBusy = false;
+    let r = null;
+    try { r = typeof json === 'string' ? JSON.parse(json) : json; } catch (_) {}
+    const loud = window._hcLoud;
+    if (!r) { if (loud) showToast('⚠ Risposta non valida da Health Connect'); return; }
+    if (r.error) {
+        if (r.error === 'perm') { if (loud) { showToast('Consenti a Casa Hub di leggere i dati'); NATIVE.hcConnect(); } }
+        else if (loud) showToast(r.error === 'unavailable' ? '⚠ Health Connect non disponibile' : r.error === 'update' ? '⚠ Aggiorna Health Connect' : `⚠ ${String(r.error).slice(0, 80)}`);
+        return;
+    }
+    let n = 0;
+    Object.entries(r.days || {}).forEach(([iso, h]) => {
+        if (!isIso(iso) || iso > todayStr()) return;
+        const m = ensureMove(iso);
+        m.hc = { steps:h.steps ?? null, light:h.light || 0, mod:h.mod || 0, vig:h.vig || 0, rest:h.rest ?? null, sleep:h.sleep ?? null,
+            sessions:Array.isArray(h.sessions) ? h.sessions : [], at:Date.now() };
+        n++;
+    });
+    settings().hcAt = Date.now();
+    normMoves(data);
+    save();
+    if (ui.section === 'diary') keepScroll(renderDiaryArea);
+    if (loud) showToast(n ? `✓ Importati ${n} ${n === 1 ? 'giorno' : 'giorni'} dal Fitbit` : 'Nessun dato nuovo in Health Connect');
+};
+window.hcPerm = function(granted){
+    if (granted) hcImport(30, true);
+    else showToast('Permessi non concessi: puoi darli da “Permessi”');
+};
+// All'apertura dell'app: aggiorna in silenzio se sono passate più di 3 ore
+function hcAutoImport(){
+    if (!NATIVE || typeof NATIVE.hcSdk !== 'function' || !moveOn()) return;
+    const last = settings().hcAt || 0;
+    if (!last || Date.now() - last < 3 * 3600 * 1000) return;
+    if (String(NATIVE.hcSdk()) !== 'ok') return;
+    hcImport(7, false);
+}
+function moveReportCell(iso){
+    const d = dayMinutes(iso);
+    if (!d) return '';
+    const acts = dayActs(iso).map(a => `${MOVE_TYPES[a.type].l.toLowerCase()} ${a.min}′ ${MOVE_INT[a.int].toLowerCase()}`);
+    return escHtml([d.steps !== null ? `${d.steps} passi` : '', `${d.m + d.v}′ mod./int.`, ...acts].filter(Boolean).join('; ')) || 'riposo';
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  APP ANDROID (Kotlin): ponte con le funzioni del telefono
+//  Nel browser NATIVE è null e tutto funziona come prima.
+// ═══════════════════════════════════════════════════════════════════════════
+function isApp(){ return !!NATIVE; }
+function blobToB64Any(blob){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(blob); }); }
+// Dentro l'app WebView mancano condivisione, stampa, download e wake lock: li fa Android
+if (NATIVE) {
+    try {
+        navigator.share = async (d) => {
+            d = d || {};
+            if (d.files && d.files.length) {
+                const f = d.files[0];
+                NATIVE.shareFile(f.name || 'casahub.jpg', f.type || 'application/octet-stream', await blobToB64Any(f));
+            } else NATIVE.shareText(d.title || 'Casa Hub', [d.text, d.url].filter(Boolean).join('\n'));
+        };
+        navigator.canShare = () => true;
+        Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{
+            writeText:t => { NATIVE.copy(String(t)); return Promise.resolve(); },
+            readText:() => Promise.resolve(String(NATIVE.readClipboard() || '')) } });
+        Object.defineProperty(navigator, 'wakeLock', { configurable:true, value:{
+            request:async () => { NATIVE.keepScreenOn(true); const ls = [];
+                return { release:async () => { NATIVE.keepScreenOn(false); ls.forEach(f => { try { f(); } catch (_) {} }); }, addEventListener:(ev, f) => { if (ev === 'release') ls.push(f); } }; } } });
+        window.print = () => NATIVE.print(document.title || 'Casa Hub');
+        window.open = (url) => { if (url) NATIVE.openUrl(String(url)); return {}; };
+        // Link con "download" (backup, foto): li salva Android nella cartella Download
+        const origClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function(){
+            if (this.download && /^blob:/.test(this.href)) {
+                const name = this.download;
+                fetch(this.href).then(r => r.blob()).then(async b => {
+                    const ok = NATIVE.saveFile(name, b.type || 'application/octet-stream', await blobToB64Any(b));
+                    showToast(ok === 'ok' ? `✓ Salvato in Download: ${name}` : '⚠ Salvataggio non riuscito');
+                }).catch(() => showToast('⚠ Salvataggio non riuscito'));
+                return;
+            }
+            return origClick.call(this);
+        };
+    } catch (e) { console.warn('Ponte app:', e); }
+}
+
+// ── Preferenze delle notifiche (per dispositivo, non sincronizzate) ────────
+function appPrefs(){
+    let p = {};
+    try { p = JSON.parse(localStorage.getItem(APP_KEY)) || {}; } catch (_) {}
+    const pick = (v, list, def) => list.includes(v) ? v : def;
+    return {
+        evening:p.evening !== false, eveningHour:pick(p.eveningHour, [19, 20, 21, 22], 21),
+        fridge:p.fridge === undefined ? !settings().fridgeRemind : !!p.fridge, fridgeHour:pick(p.fridgeHour, [8, 9, 12, 18], 9), fridgeDays:pick(p.fridgeDays, [0, 1, 2], 1),
+        head:p.head !== false, headHours:pick(p.headHours, [2, 3, 4, 6], 3),
+        asked:!!p.asked,
+    };
+}
+function setAppPref(k, v){
+    const p = appPrefs(); p[k] = v;
+    try { localStorage.setItem(APP_KEY, JSON.stringify(p)); } catch (_) {}
+    if (['evening', 'fridge', 'head'].includes(k) && v && notifState() !== 'granted') askNotifications();
+    nativePush(); renderSettings();
+}
+function notifState(){ try { return NATIVE ? String(NATIVE.notifPermission()) : 'denied'; } catch (_) { return 'denied'; } }
+function askNotifications(){
+    const p = appPrefs(); p.asked = true;
+    try { localStorage.setItem(APP_KEY, JSON.stringify(p)); } catch (_) {}
+    if (NATIVE) NATIVE.requestNotifPermission();
+}
+window.nativePermResult = function(granted){
+    showToast(granted ? '🔔 Notifiche attive' : 'Notifiche non consentite: puoi attivarle dalle impostazioni di Android');
+    if ($('modalSettings') && !$('modalSettings').classList.contains('hidden')) renderSettings();
+};
+// Stato che serve ad Android per notifiche e widget anche ad app chiusa
+function nativeState(){
+    const ap = appPrefs(), today = todayStr();
+    const moodOn = tabOn('diary') && diaryOn('mood'), headOn = tabOn('diary') && diaryOn('head');
+    return {
+        evening:{ on:ap.evening && moodOn, hour:ap.eveningHour },
+        fridge:{ on:ap.fridge && tabOn('fridge'), hour:ap.fridgeHour, days:ap.fridgeDays,
+            items:data.fridge.map(x => ({ n:x.name, e:fridgeExpiry(x) })).filter(x => x.e) },
+        head:{ on:ap.head && headOn, hours:ap.headHours,
+            live:ongoingHeadaches().map(h => ({ id:h.id, date:h.date, start:h.start || '00:00' })) },
+        goodDone:goodCount(journalRec(today)) >= 3 ? today : '',
+        widget:{ head:headOn, diary:moodOn, checkin:spoonsOn() },
+    };
+}
+let _nativeTimer = null;
+function nativePush(){
+    if (!NATIVE) return;
+    clearTimeout(_nativeTimer);
+    _nativeTimer = setTimeout(() => { try { NATIVE.setState(JSON.stringify(nativeState())); } catch (e) { console.warn(e); } }, 400);
+}
+// Azioni che arrivano da notifiche, widget e "Condividi"
+window.nativeAction = function(){
+    if (!NATIVE) return;
+    let a = null;
+    try { a = JSON.parse(NATIVE.pullAction() || 'null'); } catch (_) {}
+    if (!a || !a.a || a.a === 'open') return;
+    const today = todayStr();
+    if (a.a === 'share') { handleShared({ title:String(a.title || '').trim(), text:String(a.text || '').trim(), url:'' }); return; }
+    [...document.querySelectorAll('.modal-overlay:not(.hidden)')].forEach(m => { if (m.id !== 'modalHead') closeModal(m.id); });
+    if (vw) closeViewer();
+    if (a.a === 'checkin') { setSection('tasks'); if (spoonsOn()) openCheckin(); return; }
+    if (a.a === 'fridge') { setSection('fridge'); return; }
+    if (!tabOn('diary')) { setSection('tasks'); return; }
+    if (a.a === 'diary' && diaryOn('mood')) { openDiaryDay('mood', today); return; }
+    if (!diaryOn('head')) return;
+    if (a.a === 'head-new') { openDiaryDay('head', today); openHeadForm(); }
+    else if (a.a === 'head-end') { openDiaryDay('head', today); if (data.headaches.some(h => h.id === a.id && h.ongoing)) endHeadache(String(a.id)); }
+    else if (a.a === 'head') openDiaryDay('head', today);
+};
+// Tasto Indietro di Android: chiude prima quello che è aperto
+window.nativeBack = function(){
+    const open = [...document.querySelectorAll('.modal-overlay:not(.hidden)')].pop();
+    if (open) { closeModal(open.id); return true; }
+    if (vw) { closeViewer(); return true; }
+    if (ui.section === 'rooms' && ui.roomId) { closeRoom(); return true; }
+    if (ui.section !== 'tasks') { setSection('tasks'); return true; }
+    if (ui.view !== 'today') { setView('today'); return true; }
+    return false;
+};
+function appSettingsHtml(){
+    if (!NATIVE) return '';
+    const ap = appPrefs(), perm = notifState();
+    const moodOn = tabOn('diary') && diaryOn('mood'), headOn = tabOn('diary') && diaryOn('head'), fridgeOn = tabOn('fridge');
+    const chips = (k, list, fmt) => `<div class="chip-row" style="margin:6px 0 0 28px;">${list.map(v => `<button type="button" class="chip sm${ap[k] === v ? ' on' : ''}" onclick="setAppPref('${k}',${v})">${fmt(v)}</button>`).join('')}</div>`;
+    const row = (k, name, desc, extra) => `<div class="set-check app-notif"><label class="check-row" style="margin:0;"><input type="checkbox" ${ap[k] ? 'checked' : ''} onchange="setAppPref('${k}',this.checked)">
+        <span><b>${name}</b><br>${desc}</span></label>${ap[k] ? extra : ''}</div>`;
+    return `<div class="set-block">
+        <div class="set-name">Notifiche dell’app</div>
+        ${perm === 'granted' ? '' : `<div class="sheet-info" style="margin:8px 0;">Le notifiche non sono ancora consentite su questo dispositivo.</div>
+            <button class="btn btn-primary" style="margin:0 0 8px;" onclick="askNotifications()">Consenti le notifiche</button>`}
+        ${moodOn ? row('evening', 'Diario della sera', 'Se non hai ancora scritto le tre cose belle.', chips('eveningHour', [19, 20, 21, 22], v => `${v}:00`)) : ''}
+        ${fridgeOn ? row('fridge', 'Scadenze del frigo', 'Cosa consumare, senza bisogno dello script Google.',
+            chips('fridgeHour', [8, 9, 12, 18], v => `${v}:00`) + chips('fridgeDays', [0, 1, 2], v => v === 0 ? 'Il giorno stesso' : v === 1 ? '1 giorno prima' : '2 giorni prima')) : ''}
+        ${headOn ? row('head', 'Mal di testa in corso', 'Ti chiede se è passato, così la durata resta giusta.', chips('headHours', [2, 3, 4, 6], v => `ogni ${v} ore`)) : ''}
+        <button class="btn btn-secondary" onclick="NATIVE.testNotification()" ${perm === 'granted' ? '' : 'disabled'}>Manda una notifica di prova</button>
+        <p class="e-hint">Le notifiche valgono solo per questo dispositivo. <b>Widget</b>: tieni premuto sulla schermata Home → Widget → Casa Hub. I pulsanti seguono le schede e i diari attivi.</p>
+    </div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  IMPOSTAZIONI (cucchiaini, promemoria scadenze, guida, sync)
 // ═══════════════════════════════════════════════════════════════════════════
 function openSettings(focus){
@@ -3162,7 +4637,15 @@ function renderSettings(){
             <label class="check-row set-check" style="border:none;padding-top:0;"><input type="checkbox" ${st.spoons ? 'checked' : ''} onchange="setSpoons(this.checked)">
                 <span><b>Teoria dei cucchiaini</b><br>Check-in del mattino, costo degli impegni, consigli quando sfori. Se la spegni, i dati restano: riaccendendola ritrovi tutto.</span></label>
         </div>
-        <div class="set-block" id="setFridge">
+        <div class="set-block">
+            <div class="set-name">Schede</div>
+            <p class="e-hint" style="margin-top:4px;">Spegni quelle che non usi: spariscono dalla barra in basso, ma i dati restano. Impegni c’è sempre.</p>
+            ${TAB_KEYS.map(k => `<label class="check-row set-check"><input type="checkbox" ${st.tabs[k] ? 'checked' : ''} onchange="setTab('${k}',this.checked)">
+                <span><b>${TAB_NAMES[k]}</b><br>${TAB_DESC[k]}</span></label>`).join('')}
+        </div>
+        ${st.tabs.diary ? diarySettingsHtml() : ''}
+        ${appSettingsHtml()}
+        <div class="set-block${st.tabs.fridge ? '' : ' hidden'}" id="setFridge">
             <div class="set-name">Promemoria scadenze ${helpBtn('remind')}</div>
             <p class="e-hint" style="margin-top:4px;">Ogni giorno all’ora scelta lo script Google controlla il frigo e, se qualcosa sta per scadere, ti avvisa con una notifica del Calendario (o un’email), anche ad app chiusa.</p>
             ${syncUrl ? '' : `<div class="sheet-info">Serve la sync con Google collegata.</div>`}
@@ -3455,7 +4938,7 @@ function clearShopping(){
         const bought = list.map(i => ({ name:i.name, qty:i.qty, catId:i.catId }));
         list.forEach(i => { i.need = false; i.qty = ''; });
         save(); render();
-        setTimeout(() => openToFridge(bought), 250);
+        if (tabOn('fridge')) setTimeout(() => openToFridge(bought), 250);
         showToast('Lista azzerata', { label:'Annulla', fn:() => {
             before.forEach(b => { const it = data.shopItems.find(i => i.id === b.id); if (it) { it.need = true; it.qty = b.qty; } });
             save(); render();
@@ -4205,6 +5688,7 @@ function scheduleAutoSync(){
 }
 async function doSync(silent){
     if (!syncUrl || syncInProgress) return;
+    flushDiarySave(); // il testo appena scritto nel diario parte con questa sync
     if (!navigator.onLine) { if (!silent) showToast('⚠ Offline: sync rimandata'); return; }
     syncInProgress = true; setSyncStatus('syncing');
     try {
@@ -4335,11 +5819,16 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('focusout', flushPendingRender);
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') {
+        flushDiarySave();
+        if (NATIVE) { clearTimeout(_nativeTimer); try { NATIVE.setState(JSON.stringify(nativeState())); } catch (_) {} }
+        return;
+    }
     if (_renderDay !== todayStr()) { renderWhenIdle(); setTimeout(maybeCheckin, 300); } // è passata la mezzanotte
     resumeTimerState();
     if (syncUrl && !syncInProgress && Date.now() - lastSyncAt > 60000) doSync(true);
 });
+window.addEventListener('pagehide', flushDiarySave);
 window.addEventListener('online', () => { if (syncUrl) doSync(true); });
 window.addEventListener('afterprint', () => { const p = $('printArea'); if (p) p.innerHTML = ''; });
 
@@ -4369,7 +5858,13 @@ function init(){
         if (syncUrl && !syncInProgress && document.visibilityState === 'visible') doSync(true);
         if (_renderDay !== todayStr()) renderWhenIdle();
     }, 5 * 60 * 1000);
-    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    if (NATIVE) {   // app Android: i file sono già dentro l'app, niente service worker
+        nativePush();
+        setTimeout(window.nativeAction, 700);
+        setTimeout(hcAutoImport, 1500);
+        if (ui.tourSeen && !appPrefs().asked && notifState() === 'ask') setTimeout(askNotifications, 2500);
+    }
+    else if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW non registrato:', err));
     }
 }

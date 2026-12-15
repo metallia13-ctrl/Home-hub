@@ -15,8 +15,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,400..700,100&family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=1.6">
-    <script src="app.js?v=1.6" defer></script>
+    <link rel="stylesheet" href="style.css?v=1.7">
+    <script src="app.js?v=1.7" defer></script>
 </head>
 <body>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -50,6 +50,9 @@
     <button class="nav-item" id="nav_shop" onclick="setSection('shop')">
         <svg viewBox="0 0 24 24"><path d="M4 9h16l-1.6 10.2a1.5 1.5 0 0 1-1.5 1.3H7.1a1.5 1.5 0 0 1-1.5-1.3L4 9z"/><path d="M8.5 9l3.5-5 3.5 5"/></svg>
         <span>Spesa</span><i class="nav-badge" id="badgeShop"></i></button>
+    <button class="nav-item" id="nav_diary" onclick="setSection('diary')">
+        <svg viewBox="0 0 24 24"><path d="M5.5 4.5h11a2 2 0 0 1 2 2V20h-11a2 2 0 0 1-2-2z"/><path d="M5.5 18a2 2 0 0 1 2-2h11"/><path d="M12 13.2c-1.9-1.3-3-2.3-3-3.5 0-1.6 2-2.2 3-.9 1-1.3 3-.7 3 .9 0 1.2-1.1 2.2-3 3.5z"/></svg>
+        <span>Diario</span><i class="nav-badge" id="badgeDiary"></i></button>
 </nav>
 
 <!-- Nuovo / modifica impegno -->
@@ -197,6 +200,21 @@
     <button class="btn btn-danger-ghost hidden" id="pinDelete" onclick="deletePin()">Togli dalla stanza</button>
 </div></div>
 <div id="modalRoomIcon" class="modal-overlay hidden"><div class="modal-card" id="roomIconBody"></div></div>
+
+<!-- Diario -->
+<div id="modalHead" class="modal-overlay hidden"><div class="modal-card" id="headBody"></div></div>
+<div id="modalMove" class="modal-overlay hidden"><div class="modal-card" id="moveBody"></div></div>
+<div id="modalReport" class="modal-overlay hidden"><div class="modal-card" id="reportBody"></div></div>
+<div id="modalDiaryLists" class="modal-overlay hidden"><div class="modal-card" id="diaryListsBody"></div></div>
+<div id="modalDiaryAdd" class="modal-overlay hidden"><div class="modal-card">
+    <div class="modal-title" id="dyAddTitle">Nuova voce</div>
+    <input type="text" id="dyAddInput" maxlength="60" autocomplete="off" data-enter="saveDiaryAdd">
+    <div class="hint" id="dyAddHint" style="color:var(--text-dim);"></div>
+    <div class="modal-btns">
+        <button class="btn btn-primary" onclick="saveDiaryAdd()">Aggiungi</button>
+        <button class="btn btn-secondary" onclick="closeModal('modalDiaryAdd')">Annulla</button>
+    </div>
+</div></div>
 
 <div id="modalDoc" class="modal-overlay hidden"><div class="modal-card" id="docBody"></div></div>
 <div id="modalSync" class="modal-overlay hidden"><div class="modal-card">
